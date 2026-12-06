@@ -1,0 +1,79 @@
+{
+  "de_mirage": {
+    "display_name": "Mirage",
+    "pos_x": -3230.0,
+    "pos_y": 1713.0,
+    "scale": 5.0,
+    "radar_size": 1024,
+    "has_z_split": false,
+    "z_split_threshold": null,
+    "radar_image": "assets/maps/de_mirage_radar.png",
+    "lower_radar_image": null
+  },
+  "de_inferno": {
+    "display_name": "Inferno",
+    "pos_x": -2087.0,
+    "pos_y": 3870.0,
+    "scale": 4.9,
+    "radar_size": 1024,
+    "has_z_split": false,
+    "z_split_threshold": null,
+    "radar_image": "assets/maps/de_inferno_radar.png",
+    "lower_radar_image": null
+  },
+  "de_dust2": {
+    "display_name": "Dust II",
+    "pos_x": -2476.0,
+    "pos_y": 3239.0,
+    "scale": 4.4,
+    "radar_size": 1024,
+    "has_z_split": false,
+    "z_split_threshold": null,
+    "radar_image": "assets/maps/de_dust2_radar.png",
+    "lower_radar_image": null
+  },
+  "de_nuke": {
+    "display_name": "Nuke",
+    "pos_x": -3453.0,
+    "pos_y": 2887.0,
+    "scale": 7.0,
+    "radar_size": 1024,
+    "has_z_split": true,
+    "z_split_threshold": -495.0,
+    "radar_image": "assets/maps/de_nuke_radar.png",
+    "lower_radar_image": "assets/maps/de_nuke_lower_radar.png"
+  },
+  "de_vertigo": {
+    "display_name": "Vertigo",
+    "pos_x": -3168.0,
+    "pos_y": 1762.0,
+    "scale": 4.0,
+    "radar_size": 1024,
+    "has_z_split": true,
+    "z_split_threshold": 11700.0,
+    "radar_image": "assets/maps/de_vertigo_radar.png",
+    "lower_radar_image": "assets/maps/de_vertigo_lower_radar.png"
+  },
+  "de_ancient": {
+    "display_name": "Ancient",
+    "pos_x": -2953.0,
+    "pos_y": 2164.0,
+    "scale": 5.0,
+    "radar_size": 1024,
+    "has_z_split": false,
+    "z_split_threshold": null,
+    "radar_image": "assets/maps/de_ancient_radar.png",
+    "lower_radar_image": null
+  },
+  "de_anubis": {
+    "display_name": "Anubis",
+    "pos_x": -2796.0,
+    "pos_y": 3328.0,
+    "scale": 5.22,
+    "radar_size": 1024,
+    "has_z_split": false,
+    "z_split_threshold": null,
+    "radar_image": "assets/maps/de_anubis_radar.png",
+    "lower_radar_image": null
+  }
+}

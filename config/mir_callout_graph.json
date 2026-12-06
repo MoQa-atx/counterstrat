@@ -1,0 +1,310 @@
+{
+  "map_name": "de_mirage",
+  "calibration": {
+    "pos_x": -3230.0,
+    "pos_y": 1713.0,
+    "scale": 5.0
+  },
+  "nodes": [
+    {
+      "node_id": "T_SPAWN",
+      "display_name": "T Spawn",
+      "x": 1280.0,
+      "y": -110.0,
+      "zone_group": "T_SIDE",
+      "is_bombsite": null,
+      "radius_units": 320.0
+    },
+    {
+      "node_id": "T_RAMP",
+      "display_name": "A Ramp",
+      "x": 165.0,
+      "y": -1420.0,
+      "zone_group": "A_SITE",
+      "is_bombsite": null,
+      "radius_units": 220.0
+    },
+    {
+      "node_id": "TETRIS",
+      "display_name": "Tetris",
+      "x": -190.0,
+      "y": -1620.0,
+      "zone_group": "A_SITE",
+      "is_bombsite": null,
+      "radius_units": 170.0
+    },
+    {
+      "node_id": "PALACE_INTERIOR",
+      "display_name": "Palace Interior",
+      "x": 320.0,
+      "y": -2140.0,
+      "zone_group": "A_SITE",
+      "is_bombsite": null,
+      "radius_units": 240.0
+    },
+    {
+      "node_id": "PALACE_EXIT",
+      "display_name": "Palace Exit",
+      "x": -240.0,
+      "y": -2120.0,
+      "zone_group": "A_SITE",
+      "is_bombsite": null,
+      "radius_units": 170.0
+    },
+    {
+      "node_id": "A_SITE",
+      "display_name": "A Site",
+      "x": -540.0,
+      "y": -1820.0,
+      "zone_group": "A_SITE",
+      "is_bombsite": "A",
+      "radius_units": 230.0
+    },
+    {
+      "node_id": "A_DEFAULT",
+      "display_name": "A Default",
+      "x": -680.0,
+      "y": -1980.0,
+      "zone_group": "A_SITE",
+      "is_bombsite": null,
+      "radius_units": 150.0
+    },
+    {
+      "node_id": "FIREBOX",
+      "display_name": "Firebox",
+      "x": -510.0,
+      "y": -2210.0,
+      "zone_group": "A_SITE",
+      "is_bombsite": null,
+      "radius_units": 150.0
+    },
+    {
+      "node_id": "STAIRS",
+      "display_name": "Stairs",
+      "x": -760.0,
+      "y": -1420.0,
+      "zone_group": "A_SITE",
+      "is_bombsite": null,
+      "radius_units": 170.0
+    },
+    {
+      "node_id": "SANDWICH",
+      "display_name": "Sandwich",
+      "x": -460.0,
+      "y": -1460.0,
+      "zone_group": "A_SITE",
+      "is_bombsite": null,
+      "radius_units": 140.0
+    },
+    {
+      "node_id": "JUNGLE",
+      "display_name": "Jungle",
+      "x": -1060.0,
+      "y": -1580.0,
+      "zone_group": "A_SITE",
+      "is_bombsite": null,
+      "radius_units": 200.0
+    },
+    {
+      "node_id": "CONNECTOR",
+      "display_name": "Connector",
+      "x": -1040.0,
+      "y": -1120.0,
+      "zone_group": "MID",
+      "is_bombsite": null,
+      "radius_units": 190.0
+    },
+    {
+      "node_id": "TICKET_BOOTH",
+      "display_name": "Ticket Booth",
+      "x": -1290.0,
+      "y": -2050.0,
+      "zone_group": "CT_SIDE",
+      "is_bombsite": null,
+      "radius_units": 180.0
+    },
+    {
+      "node_id": "CT_SPAWN",
+      "display_name": "CT Spawn",
+      "x": -1760.0,
+      "y": -1880.0,
+      "zone_group": "CT_SIDE",
+      "is_bombsite": null,
+      "radius_units": 290.0
+    },
+    {
+      "node_id": "TOP_MID",
+      "display_name": "Top Mid",
+      "x": 290.0,
+      "y": -490.0,
+      "zone_group": "MID",
+      "is_bombsite": null,
+      "radius_units": 240.0
+    },
+    {
+      "node_id": "MID_BOXES",
+      "display_name": "Mid Boxes",
+      "x": -210.0,
+      "y": -680.0,
+      "zone_group": "MID",
+      "is_bombsite": null,
+      "radius_units": 210.0
+    },
+    {
+      "node_id": "CATWALK",
+      "display_name": "Catwalk",
+      "x": -920.0,
+      "y": -480.0,
+      "zone_group": "MID",
+      "is_bombsite": null,
+      "radius_units": 220.0
+    },
+    {
+      "node_id": "CHAIR",
+      "display_name": "Chair",
+      "x": -690.0,
+      "y": -820.0,
+      "zone_group": "MID",
+      "is_bombsite": null,
+      "radius_units": 160.0
+    },
+    {
+      "node_id": "UNDERPASS",
+      "display_name": "Underpass",
+      "x": -1080.0,
+      "y": -690.0,
+      "zone_group": "MID",
+      "is_bombsite": null,
+      "radius_units": 200.0
+    },
+    {
+      "node_id": "MID_WINDOW",
+      "display_name": "Mid Window",
+      "x": -1310.0,
+      "y": -960.0,
+      "zone_group": "MID",
+      "is_bombsite": null,
+      "radius_units": 170.0
+    },
+    {
+      "node_id": "LADDER_ROOM",
+      "display_name": "Ladder Room",
+      "x": -1410.0,
+      "y": -560.0,
+      "zone_group": "MID",
+      "is_bombsite": null,
+      "radius_units": 170.0
+    },
+    {
+      "node_id": "SHORT_B",
+      "display_name": "Short B",
+      "x": -1490.0,
+      "y": -240.0,
+      "zone_group": "B_SITE",
+      "is_bombsite": null,
+      "radius_units": 200.0
+    },
+    {
+      "node_id": "B_APARTMENTS",
+      "display_name": "B Apartments",
+      "x": -980.0,
+      "y": 560.0,
+      "zone_group": "B_SITE",
+      "is_bombsite": null,
+      "radius_units": 280.0
+    },
+    {
+      "node_id": "B_VAN",
+      "display_name": "B Van",
+      "x": -1780.0,
+      "y": 520.0,
+      "zone_group": "B_SITE",
+      "is_bombsite": null,
+      "radius_units": 180.0
+    },
+    {
+      "node_id": "B_SITE",
+      "display_name": "B Site",
+      "x": -2040.0,
+      "y": 290.0,
+      "zone_group": "B_SITE",
+      "is_bombsite": "B",
+      "radius_units": 230.0
+    },
+    {
+      "node_id": "B_BENCH",
+      "display_name": "B Bench",
+      "x": -2320.0,
+      "y": 440.0,
+      "zone_group": "B_SITE",
+      "is_bombsite": null,
+      "radius_units": 160.0
+    },
+    {
+      "node_id": "MARKET_WINDOW",
+      "display_name": "Market Window",
+      "x": -2160.0,
+      "y": -410.0,
+      "zone_group": "CT_SIDE",
+      "is_bombsite": null,
+      "radius_units": 190.0
+    },
+    {
+      "node_id": "MARKET_DOOR",
+      "display_name": "Market Door",
+      "x": -1940.0,
+      "y": -760.0,
+      "zone_group": "CT_SIDE",
+      "is_bombsite": null,
+      "radius_units": 190.0
+    }
+  ],
+  "edges": [
+    {"source": "T_SPAWN", "target": "T_RAMP", "base_time_sec": 7.0, "corridor_type": "open"},
+    {"source": "T_SPAWN", "target": "PALACE_INTERIOR", "base_time_sec": 9.2, "corridor_type": "chokepoint"},
+    {"source": "T_SPAWN", "target": "TOP_MID", "base_time_sec": 4.4, "corridor_type": "open"},
+    {"source": "T_SPAWN", "target": "B_APARTMENTS", "base_time_sec": 9.6, "corridor_type": "chokepoint"},
+    {"source": "T_RAMP", "target": "PALACE_INTERIOR", "base_time_sec": 3.2, "corridor_type": "chokepoint"},
+    {"source": "T_RAMP", "target": "TETRIS", "base_time_sec": 1.8, "corridor_type": "chokepoint"},
+    {"source": "TETRIS", "target": "SANDWICH", "base_time_sec": 1.4, "corridor_type": "chokepoint"},
+    {"source": "TETRIS", "target": "A_SITE", "base_time_sec": 1.9, "corridor_type": "open"},
+    {"source": "PALACE_INTERIOR", "target": "PALACE_EXIT", "base_time_sec": 2.4, "corridor_type": "chokepoint"},
+    {"source": "PALACE_EXIT", "target": "A_SITE", "base_time_sec": 1.9, "corridor_type": "vertical"},
+    {"source": "PALACE_EXIT", "target": "FIREBOX", "base_time_sec": 1.4, "corridor_type": "vertical"},
+    {"source": "A_SITE", "target": "A_DEFAULT", "base_time_sec": 1.0, "corridor_type": "open"},
+    {"source": "A_SITE", "target": "FIREBOX", "base_time_sec": 1.7, "corridor_type": "open"},
+    {"source": "A_SITE", "target": "SANDWICH", "base_time_sec": 1.6, "corridor_type": "chokepoint"},
+    {"source": "A_SITE", "target": "STAIRS", "base_time_sec": 2.0, "corridor_type": "vertical"},
+    {"source": "A_SITE", "target": "JUNGLE", "base_time_sec": 2.5, "corridor_type": "open"},
+    {"source": "A_SITE", "target": "TICKET_BOOTH", "base_time_sec": 3.3, "corridor_type": "open"},
+    {"source": "A_DEFAULT", "target": "FIREBOX", "base_time_sec": 1.3, "corridor_type": "open"},
+    {"source": "A_DEFAULT", "target": "TICKET_BOOTH", "base_time_sec": 2.6, "corridor_type": "open"},
+    {"source": "SANDWICH", "target": "STAIRS", "base_time_sec": 1.4, "corridor_type": "chokepoint"},
+    {"source": "STAIRS", "target": "JUNGLE", "base_time_sec": 1.6, "corridor_type": "vertical"},
+    {"source": "STAIRS", "target": "CONNECTOR", "base_time_sec": 1.8, "corridor_type": "vertical"},
+    {"source": "JUNGLE", "target": "CONNECTOR", "base_time_sec": 2.0, "corridor_type": "chokepoint"},
+    {"source": "JUNGLE", "target": "MID_WINDOW", "base_time_sec": 2.8, "corridor_type": "chokepoint"},
+    {"source": "JUNGLE", "target": "CT_SPAWN", "base_time_sec": 3.4, "corridor_type": "open"},
+    {"source": "TICKET_BOOTH", "target": "CT_SPAWN", "base_time_sec": 2.2, "corridor_type": "open"},
+    {"source": "CT_SPAWN", "target": "MARKET_DOOR", "base_time_sec": 4.8, "corridor_type": "open"},
+    {"source": "CT_SPAWN", "target": "MID_WINDOW", "base_time_sec": 4.2, "corridor_type": "chokepoint"},
+    {"source": "MARKET_DOOR", "target": "MARKET_WINDOW", "base_time_sec": 1.8, "corridor_type": "chokepoint"},
+    {"source": "MARKET_DOOR", "target": "B_SITE", "base_time_sec": 4.4, "corridor_type": "chokepoint"},
+    {"source": "MARKET_WINDOW", "target": "B_SITE", "base_time_sec": 3.0, "corridor_type": "vertical"},
+    {"source": "B_SITE", "target": "B_VAN", "base_time_sec": 1.6, "corridor_type": "open"},
+    {"source": "B_SITE", "target": "B_BENCH", "base_time_sec": 1.4, "corridor_type": "open"},
+    {"source": "B_SITE", "target": "SHORT_B", "base_time_sec": 3.2, "corridor_type": "chokepoint"},
+    {"source": "B_VAN", "target": "B_APARTMENTS", "base_time_sec": 3.4, "corridor_type": "vertical"},
+    {"source": "SHORT_B", "target": "CATWALK", "base_time_sec": 2.6, "corridor_type": "open"},
+    {"source": "SHORT_B", "target": "LADDER_ROOM", "base_time_sec": 1.6, "corridor_type": "vertical"},
+    {"source": "LADDER_ROOM", "target": "MID_WINDOW", "base_time_sec": 1.8, "corridor_type": "vertical"},
+    {"source": "CATWALK", "target": "MID_BOXES", "base_time_sec": 3.1, "corridor_type": "open"},
+    {"source": "CATWALK", "target": "UNDERPASS", "base_time_sec": 1.3, "corridor_type": "vertical"},
+    {"source": "TOP_MID", "target": "MID_BOXES", "base_time_sec": 2.3, "corridor_type": "open"},
+    {"source": "MID_BOXES", "target": "CHAIR", "base_time_sec": 2.2, "corridor_type": "open"},
+    {"source": "CHAIR", "target": "CONNECTOR", "base_time_sec": 2.0, "corridor_type": "chokepoint"},
+    {"source": "CHAIR", "target": "UNDERPASS", "base_time_sec": 1.8, "corridor_type": "vertical"},
+    {"source": "UNDERPASS", "target": "B_APARTMENTS", "base_time_sec": 5.2, "corridor_type": "chokepoint"},
+    {"source": "CONNECTOR", "target": "MID_WINDOW", "base_time_sec": 1.7, "corridor_type": "vertical"}
+  ]
+}
