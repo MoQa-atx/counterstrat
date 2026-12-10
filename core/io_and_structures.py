@@ -622,12 +622,11 @@ class LRUCache:
                 self._total_bytes += payload_size
                 self._unlink(node)
                 self._push_front(node)
-                return []
-
-            node = DLinkedNode(key, value, payload_size)
-            self._map[key] = node
-            self._push_front(node)
-            self._total_bytes += payload_size
+            else:
+                node = DLinkedNode(key, value, payload_size)
+                self._map[key] = node
+                self._push_front(node)
+                self._total_bytes += payload_size
 
             budget = int(self._max_memory_mb * 1024 * 1024)
             evicted: list[str] = []
