@@ -1,0 +1,569 @@
+[
+  {
+    "structure": "AVLTree",
+    "operation": "insert",
+    "n": 1000,
+    "time_ms": 8.9831,
+    "memory_kb": 164.49,
+    "theoretical_time": "O(N log N) bulk / O(log N) per op",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "AVLTree",
+    "operation": "search",
+    "n": 1000,
+    "time_ms": 2.4173,
+    "memory_kb": 4.52,
+    "theoretical_time": "O(log N)",
+    "theoretical_space": "O(1)"
+  },
+  {
+    "structure": "AVLTree",
+    "operation": "range_query",
+    "n": 1000,
+    "time_ms": 0.4447,
+    "memory_kb": 0.31,
+    "theoretical_time": "O(log N + K)",
+    "theoretical_space": "O(K)"
+  },
+  {
+    "structure": "AVLTree",
+    "operation": "delete",
+    "n": 1000,
+    "time_ms": 11.665,
+    "memory_kb": 0.2,
+    "theoretical_time": "O(log N)",
+    "theoretical_space": "O(log N)"
+  },
+  {
+    "structure": "Trie",
+    "operation": "insert",
+    "n": 1000,
+    "time_ms": 20.8127,
+    "memory_kb": 1372.96,
+    "theoretical_time": "O(N * L) bulk / O(L) per op",
+    "theoretical_space": "O(N * L)"
+  },
+  {
+    "structure": "Trie",
+    "operation": "autocomplete",
+    "n": 1000,
+    "time_ms": 1.2111,
+    "memory_kb": 2.96,
+    "theoretical_time": "O(P + M log M)",
+    "theoretical_space": "O(M)"
+  },
+  {
+    "structure": "Trie",
+    "operation": "delete",
+    "n": 1000,
+    "time_ms": 20.7225,
+    "memory_kb": 0.24,
+    "theoretical_time": "O(L)",
+    "theoretical_space": "O(L)"
+  },
+  {
+    "structure": "MinHeap",
+    "operation": "push",
+    "n": 1000,
+    "time_ms": 6.8539,
+    "memory_kb": 110.52,
+    "theoretical_time": "O(N log N) bulk / O(log N) per op",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "MinHeap",
+    "operation": "pop",
+    "n": 1000,
+    "time_ms": 27.5699,
+    "memory_kb": 5.16,
+    "theoretical_time": "O(N log N) bulk / O(log N) per op",
+    "theoretical_space": "O(1)"
+  },
+  {
+    "structure": "MinHeap",
+    "operation": "get_top_k",
+    "n": 1000,
+    "time_ms": 1.0916,
+    "memory_kb": 1.75,
+    "theoretical_time": "O(N log k)",
+    "theoretical_space": "O(k)"
+  },
+  {
+    "structure": "Sorting",
+    "operation": "quick_sort",
+    "n": 1000,
+    "time_ms": 17.3282,
+    "memory_kb": 37.02,
+    "theoretical_time": "O(N log N)",
+    "theoretical_space": "O(log N)"
+  },
+  {
+    "structure": "Sorting",
+    "operation": "merge_sort",
+    "n": 1000,
+    "time_ms": 18.7361,
+    "memory_kb": 21.61,
+    "theoretical_time": "O(N log N)",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "Sorting",
+    "operation": "heap_sort",
+    "n": 1000,
+    "time_ms": 31.1049,
+    "memory_kb": 8.19,
+    "theoretical_time": "O(N log N)",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "BinarySearch",
+    "operation": "binary_search_tick",
+    "n": 1000,
+    "time_ms": 17.7008,
+    "memory_kb": 0.2,
+    "theoretical_time": "O(log N)",
+    "theoretical_space": "O(1)"
+  },
+  {
+    "structure": "ActionStack",
+    "operation": "push",
+    "n": 1000,
+    "time_ms": 2.5917,
+    "memory_kb": 79.81,
+    "theoretical_time": "O(N) bulk / O(1) per op",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "ActionStack",
+    "operation": "pop",
+    "n": 1000,
+    "time_ms": 0.9691,
+    "memory_kb": 0.15,
+    "theoretical_time": "O(N) bulk / O(1) per op",
+    "theoretical_space": "O(1)"
+  },
+  {
+    "structure": "TaskQueue",
+    "operation": "enqueue",
+    "n": 1000,
+    "time_ms": 1.7158,
+    "memory_kb": 79.66,
+    "theoretical_time": "O(N) bulk / O(1) per op",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "TaskQueue",
+    "operation": "dequeue",
+    "n": 1000,
+    "time_ms": 1.078,
+    "memory_kb": 0.15,
+    "theoretical_time": "O(N) bulk / O(1) per op",
+    "theoretical_space": "O(1)"
+  },
+  {
+    "structure": "MapGraph",
+    "operation": "bfs",
+    "n": 1000,
+    "time_ms": 2.9348,
+    "memory_kb": 78.5,
+    "theoretical_time": "O(V + E)",
+    "theoretical_space": "O(V)"
+  },
+  {
+    "structure": "MapGraph",
+    "operation": "dijkstra",
+    "n": 1000,
+    "time_ms": 15.2268,
+    "memory_kb": 93.09,
+    "theoretical_time": "O((V + E) log V)",
+    "theoretical_space": "O(V)"
+  },
+  {
+    "structure": "MapGraph",
+    "operation": "a_star",
+    "n": 1000,
+    "time_ms": 9.5064,
+    "memory_kb": 56.77,
+    "theoretical_time": "O((V + E) log V)",
+    "theoretical_space": "O(V)"
+  },
+  {
+    "structure": "AVLTree",
+    "operation": "insert",
+    "n": 10000,
+    "time_ms": 114.7166,
+    "memory_kb": 1641.04,
+    "theoretical_time": "O(N log N) bulk / O(log N) per op",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "AVLTree",
+    "operation": "search",
+    "n": 10000,
+    "time_ms": 2.7976,
+    "memory_kb": 4.52,
+    "theoretical_time": "O(log N)",
+    "theoretical_space": "O(1)"
+  },
+  {
+    "structure": "AVLTree",
+    "operation": "range_query",
+    "n": 10000,
+    "time_ms": 3.7629,
+    "memory_kb": 1.94,
+    "theoretical_time": "O(log N + K)",
+    "theoretical_space": "O(K)"
+  },
+  {
+    "structure": "AVLTree",
+    "operation": "delete",
+    "n": 10000,
+    "time_ms": 18.5914,
+    "memory_kb": 0.2,
+    "theoretical_time": "O(log N)",
+    "theoretical_space": "O(log N)"
+  },
+  {
+    "structure": "Trie",
+    "operation": "insert",
+    "n": 10000,
+    "time_ms": 202.6436,
+    "memory_kb": 11683.89,
+    "theoretical_time": "O(N * L) bulk / O(L) per op",
+    "theoretical_space": "O(N * L)"
+  },
+  {
+    "structure": "Trie",
+    "operation": "autocomplete",
+    "n": 10000,
+    "time_ms": 7.075,
+    "memory_kb": 4.35,
+    "theoretical_time": "O(P + M log M)",
+    "theoretical_space": "O(M)"
+  },
+  {
+    "structure": "Trie",
+    "operation": "delete",
+    "n": 10000,
+    "time_ms": 16.7573,
+    "memory_kb": 0.24,
+    "theoretical_time": "O(L)",
+    "theoretical_space": "O(L)"
+  },
+  {
+    "structure": "MinHeap",
+    "operation": "push",
+    "n": 10000,
+    "time_ms": 74.5017,
+    "memory_kb": 1169.39,
+    "theoretical_time": "O(N log N) bulk / O(log N) per op",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "MinHeap",
+    "operation": "pop",
+    "n": 10000,
+    "time_ms": 422.8413,
+    "memory_kb": 47.1,
+    "theoretical_time": "O(N log N) bulk / O(log N) per op",
+    "theoretical_space": "O(1)"
+  },
+  {
+    "structure": "MinHeap",
+    "operation": "get_top_k",
+    "n": 10000,
+    "time_ms": 5.5587,
+    "memory_kb": 1.66,
+    "theoretical_time": "O(N log k)",
+    "theoretical_space": "O(k)"
+  },
+  {
+    "structure": "Sorting",
+    "operation": "quick_sort",
+    "n": 10000,
+    "time_ms": 205.6789,
+    "memory_kb": 327.38,
+    "theoretical_time": "O(N log N)",
+    "theoretical_space": "O(log N)"
+  },
+  {
+    "structure": "Sorting",
+    "operation": "merge_sort",
+    "n": 10000,
+    "time_ms": 297.612,
+    "memory_kb": 169.58,
+    "theoretical_time": "O(N log N)",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "Sorting",
+    "operation": "heap_sort",
+    "n": 10000,
+    "time_ms": 516.458,
+    "memory_kb": 78.5,
+    "theoretical_time": "O(N log N)",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "BinarySearch",
+    "operation": "binary_search_tick",
+    "n": 10000,
+    "time_ms": 30.7057,
+    "memory_kb": 0.23,
+    "theoretical_time": "O(log N)",
+    "theoretical_space": "O(1)"
+  },
+  {
+    "structure": "ActionStack",
+    "operation": "push",
+    "n": 10000,
+    "time_ms": 20.9145,
+    "memory_kb": 781.73,
+    "theoretical_time": "O(N) bulk / O(1) per op",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "ActionStack",
+    "operation": "pop",
+    "n": 10000,
+    "time_ms": 13.7117,
+    "memory_kb": 0.15,
+    "theoretical_time": "O(N) bulk / O(1) per op",
+    "theoretical_space": "O(1)"
+  },
+  {
+    "structure": "TaskQueue",
+    "operation": "enqueue",
+    "n": 10000,
+    "time_ms": 23.2971,
+    "memory_kb": 781.7,
+    "theoretical_time": "O(N) bulk / O(1) per op",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "TaskQueue",
+    "operation": "dequeue",
+    "n": 10000,
+    "time_ms": 14.8798,
+    "memory_kb": 0.15,
+    "theoretical_time": "O(N) bulk / O(1) per op",
+    "theoretical_space": "O(1)"
+  },
+  {
+    "structure": "MapGraph",
+    "operation": "bfs",
+    "n": 10000,
+    "time_ms": 51.8555,
+    "memory_kb": 842.27,
+    "theoretical_time": "O(V + E)",
+    "theoretical_space": "O(V)"
+  },
+  {
+    "structure": "MapGraph",
+    "operation": "dijkstra",
+    "n": 10000,
+    "time_ms": 298.4722,
+    "memory_kb": 676.45,
+    "theoretical_time": "O((V + E) log V)",
+    "theoretical_space": "O(V)"
+  },
+  {
+    "structure": "MapGraph",
+    "operation": "a_star",
+    "n": 10000,
+    "time_ms": 425.2516,
+    "memory_kb": 705.32,
+    "theoretical_time": "O((V + E) log V)",
+    "theoretical_space": "O(V)"
+  },
+  {
+    "structure": "AVLTree",
+    "operation": "insert",
+    "n": 50000,
+    "time_ms": 863.6511,
+    "memory_kb": 8203.53,
+    "theoretical_time": "O(N log N) bulk / O(log N) per op",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "AVLTree",
+    "operation": "search",
+    "n": 50000,
+    "time_ms": 4.3216,
+    "memory_kb": 4.52,
+    "theoretical_time": "O(log N)",
+    "theoretical_space": "O(1)"
+  },
+  {
+    "structure": "AVLTree",
+    "operation": "range_query",
+    "n": 50000,
+    "time_ms": 34.3134,
+    "memory_kb": 8.72,
+    "theoretical_time": "O(log N + K)",
+    "theoretical_space": "O(K)"
+  },
+  {
+    "structure": "AVLTree",
+    "operation": "delete",
+    "n": 50000,
+    "time_ms": 25.9022,
+    "memory_kb": 0.2,
+    "theoretical_time": "O(log N)",
+    "theoretical_space": "O(log N)"
+  },
+  {
+    "structure": "Trie",
+    "operation": "insert",
+    "n": 50000,
+    "time_ms": 1151.8322,
+    "memory_kb": 57765.13,
+    "theoretical_time": "O(N * L) bulk / O(L) per op",
+    "theoretical_space": "O(N * L)"
+  },
+  {
+    "structure": "Trie",
+    "operation": "autocomplete",
+    "n": 50000,
+    "time_ms": 30.5141,
+    "memory_kb": 10.85,
+    "theoretical_time": "O(P + M log M)",
+    "theoretical_space": "O(M)"
+  },
+  {
+    "structure": "Trie",
+    "operation": "delete",
+    "n": 50000,
+    "time_ms": 8.7425,
+    "memory_kb": 0.24,
+    "theoretical_time": "O(L)",
+    "theoretical_space": "O(L)"
+  },
+  {
+    "structure": "MinHeap",
+    "operation": "push",
+    "n": 50000,
+    "time_ms": 285.0695,
+    "memory_kb": 5895.12,
+    "theoretical_time": "O(N log N) bulk / O(log N) per op",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "MinHeap",
+    "operation": "pop",
+    "n": 50000,
+    "time_ms": 1811.7553,
+    "memory_kb": 244.41,
+    "theoretical_time": "O(N log N) bulk / O(log N) per op",
+    "theoretical_space": "O(1)"
+  },
+  {
+    "structure": "MinHeap",
+    "operation": "get_top_k",
+    "n": 50000,
+    "time_ms": 15.7794,
+    "memory_kb": 1.58,
+    "theoretical_time": "O(N log k)",
+    "theoretical_space": "O(k)"
+  },
+  {
+    "structure": "Sorting",
+    "operation": "quick_sort",
+    "n": 50000,
+    "time_ms": 634.2613,
+    "memory_kb": 1445.57,
+    "theoretical_time": "O(N log N)",
+    "theoretical_space": "O(log N)"
+  },
+  {
+    "structure": "Sorting",
+    "operation": "merge_sort",
+    "n": 50000,
+    "time_ms": 1757.949,
+    "memory_kb": 866.43,
+    "theoretical_time": "O(N log N)",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "Sorting",
+    "operation": "heap_sort",
+    "n": 50000,
+    "time_ms": 3114.3577,
+    "memory_kb": 391.0,
+    "theoretical_time": "O(N log N)",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "BinarySearch",
+    "operation": "binary_search_tick",
+    "n": 50000,
+    "time_ms": 41.6698,
+    "memory_kb": 0.23,
+    "theoretical_time": "O(log N)",
+    "theoretical_space": "O(1)"
+  },
+  {
+    "structure": "ActionStack",
+    "operation": "push",
+    "n": 50000,
+    "time_ms": 126.0013,
+    "memory_kb": 3906.72,
+    "theoretical_time": "O(N) bulk / O(1) per op",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "ActionStack",
+    "operation": "pop",
+    "n": 50000,
+    "time_ms": 79.0207,
+    "memory_kb": 0.15,
+    "theoretical_time": "O(N) bulk / O(1) per op",
+    "theoretical_space": "O(1)"
+  },
+  {
+    "structure": "TaskQueue",
+    "operation": "enqueue",
+    "n": 50000,
+    "time_ms": 127.393,
+    "memory_kb": 3906.69,
+    "theoretical_time": "O(N) bulk / O(1) per op",
+    "theoretical_space": "O(N)"
+  },
+  {
+    "structure": "TaskQueue",
+    "operation": "dequeue",
+    "n": 50000,
+    "time_ms": 89.75,
+    "memory_kb": 0.15,
+    "theoretical_time": "O(N) bulk / O(1) per op",
+    "theoretical_space": "O(1)"
+  },
+  {
+    "structure": "MapGraph",
+    "operation": "bfs",
+    "n": 50000,
+    "time_ms": 201.7645,
+    "memory_kb": 3446.66,
+    "theoretical_time": "O(V + E)",
+    "theoretical_space": "O(V)"
+  },
+  {
+    "structure": "MapGraph",
+    "operation": "dijkstra",
+    "n": 50000,
+    "time_ms": 1421.2974,
+    "memory_kb": 2877.62,
+    "theoretical_time": "O((V + E) log V)",
+    "theoretical_space": "O(V)"
+  },
+  {
+    "structure": "MapGraph",
+    "operation": "a_star",
+    "n": 50000,
+    "time_ms": 888.0564,
+    "memory_kb": 1376.52,
+    "theoretical_time": "O((V + E) log V)",
+    "theoretical_space": "O(V)"
+  }
+]
