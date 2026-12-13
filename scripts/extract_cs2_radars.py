@@ -30,6 +30,9 @@ TARGET_RADAR_FILES: tuple[str, ...] = (
     "de_vertigo_lower_radar.png",
     "de_ancient_radar.png",
     "de_anubis_radar.png",
+    "de_overpass_radar.png",
+    "de_train_radar.png",
+    "de_train_lower_radar.png",
 )
 
 VPK_RADAR_PNG_PREFIX = "panorama/images/map_icons/screenshots/1024px/"

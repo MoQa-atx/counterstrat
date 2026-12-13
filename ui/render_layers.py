@@ -406,8 +406,17 @@ class HeatmapOverlayLayer(BaseRenderLayer):
 # LAYER 3: UtilityLayer (z_order = 3)
 # ====================================================================
 
+_GRENADE_STYLE: dict[str, tuple[str, str]] = {
+    "smoke": ("#E2E8F0", "SMK"),
+    "flash": ("#FFF59D", "FLS"),
+    "molotov": ("#FF6D00", "MOL"),
+    "he": ("#FF1744", "HE"),
+    "decoy": ("#40C4FF", "DEC"),
+}
+
+
 class UtilityLayer(BaseRenderLayer):
-    """Volumetric smoke, pulsing molotov, flashbang, and HE grenade renderer."""
+    """Volumetric smoke, pulsing molotov, flying grenade trails, and C4 bomb renderer."""
 
     def __init__(self) -> None:
         super().__init__(name="UtilityLayer", z_order=3, enabled=True)
@@ -419,114 +428,196 @@ class UtilityLayer(BaseRenderLayer):
         camera: CameraState,
         context: dict[str, Any],
     ) -> None:
-        """Render all active airborne and detonated utilities."""
-        utilities = frame.get("active_utilities", [])
-        if not isinstance(utilities, list) or not utilities:
-            return
-
+        """Render detonated utilities, mid-air flying grenades with trails, and planted C4."""
         eff = camera.effective_scale()
         safe_scale = camera.scale if camera.scale != 0.0 else 5.0
         pulse = 0.5 + 0.5 * math.sin(time.monotonic() * 6.0)
 
-        for util in utilities:
-            if not isinstance(util, dict):
-                continue
-            u_type = str(util.get("type", "")).lower()
-            state = str(util.get("state", "detonated")).lower()
-            time_left = max(0.0, float(util.get("time_left_sec", 0.0)))
-            px, py = camera.world_to_radar(float(util.get("x", 0.0)), float(util.get("y", 0.0)))
-            sx, sy = camera.radar_to_screen(px, py)
-            center = QPointF(sx, sy)
-
-            if u_type == "smoke":
-                radius = (144.0 / safe_scale) * eff
-                if state == "airborne":
-                    self._draw_airborne_grenade(painter, center, QColor("#CBD5E1"), eff)
+        # 1. Detonated / lingering utilities (smoke clouds, molotov fires, flash/HE bursts)
+        utilities = frame.get("active_utilities") or frame.get("utilities") or []
+        if isinstance(utilities, list):
+            for util in utilities:
+                if not isinstance(util, dict):
                     continue
-                grad = QRadialGradient(center, radius)
-                grad.setColorAt(0.0, QColor(226, 232, 240, 175))
-                grad.setColorAt(0.65, QColor(148, 163, 184, 130))
-                grad.setColorAt(1.0, QColor(100, 116, 139, 15))
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QBrush(grad))
-                painter.drawEllipse(center, radius, radius)
+                u_type = str(util.get("type", "")).lower()
+                state = str(util.get("state", "detonated")).lower()
+                time_left = max(0.0, float(util.get("time_left_sec", 0.0)))
+                px, py = camera.world_to_radar(float(util.get("x", 0.0)), float(util.get("y", 0.0)))
+                sx, sy = camera.radar_to_screen(px, py)
+                center = QPointF(sx, sy)
 
-                # Dashed perimeter ring
-                ring_pen = QPen(QColor(226, 232, 240, 170), 1.3)
-                ring_pen.setStyle(Qt.PenStyle.DashLine)
-                painter.setPen(ring_pen)
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawEllipse(center, radius, radius)
-
-                # Countdown arc (max 18.0s)
-                ratio = max(0.0, min(1.0, time_left / 18.0))
-                arc_rect = QRectF(sx - radius, sy - radius, radius * 2.0, radius * 2.0)
-                painter.setPen(QPen(QColor("#E2E8F0"), 2.4))
-                painter.drawArc(arc_rect, 90 * 16, int(-ratio * 360.0 * 16))
-                self._draw_timer_pill(painter, center, f"{time_left:.1f}s", QColor("#E2E8F0"))
-
-            elif u_type == "molotov":
-                radius = (150.0 / safe_scale) * eff
-                if state == "airborne":
-                    self._draw_airborne_grenade(painter, center, QColor("#FF6D00"), eff)
-                    continue
-                grad = QRadialGradient(center, radius)
-                grad.setColorAt(0.0, QColor(255, 179, 0, int(155 + 45 * pulse)))
-                grad.setColorAt(0.55, QColor(255, 61, 0, int(135 + 35 * pulse)))
-                grad.setColorAt(1.0, QColor(255, 23, 68, 18))
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QBrush(grad))
-                painter.drawEllipse(center, radius, radius)
-
-                # Inner ember ring
-                inner_r = radius * (0.58 + 0.08 * pulse)
-                ember_pen = QPen(QColor(255, 213, 79, 185), 1.3)
-                ember_pen.setStyle(Qt.PenStyle.DotLine)
-                painter.setPen(ember_pen)
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawEllipse(center, inner_r, inner_r)
-
-                # Countdown arc (max 7.0s)
-                ratio = max(0.0, min(1.0, time_left / 7.0))
-                arc_rect = QRectF(sx - radius, sy - radius, radius * 2.0, radius * 2.0)
-                painter.setPen(QPen(QColor("#FFB300"), 2.4))
-                painter.drawArc(arc_rect, 90 * 16, int(-ratio * 360.0 * 16))
-                self._draw_timer_pill(painter, center, f"{time_left:.1f}s", QColor("#FFB300"))
-
-            elif u_type in ("flash", "he"):
-                accent = QColor("#FFFFFF") if u_type == "flash" else QColor("#FF5722")
-                if state == "airborne":
-                    self._draw_airborne_grenade(painter, center, accent, eff)
-                else:
-                    shock_r = max(14.0, (95.0 / safe_scale) * eff)
-                    grad = QRadialGradient(center, shock_r)
-                    if u_type == "flash":
-                        grad.setColorAt(0.0, QColor(255, 255, 255, 180))
-                        grad.setColorAt(0.6, QColor(255, 245, 157, 70))
-                        grad.setColorAt(1.0, QColor(255, 255, 255, 0))
-                    else:
-                        grad.setColorAt(0.0, QColor(255, 87, 34, 170))
-                        grad.setColorAt(0.65, QColor(255, 23, 68, 65))
-                        grad.setColorAt(1.0, QColor(255, 23, 68, 0))
-                    painter.setPen(QPen(accent, 1.8))
+                if u_type == "smoke":
+                    radius = (144.0 / safe_scale) * eff
+                    if state == "airborne":
+                        self._draw_airborne_grenade(painter, center, QColor("#E2E8F0"), "SMK", eff)
+                        continue
+                    grad = QRadialGradient(center, radius)
+                    grad.setColorAt(0.0, QColor(226, 232, 240, 175))
+                    grad.setColorAt(0.65, QColor(148, 163, 184, 130))
+                    grad.setColorAt(1.0, QColor(100, 116, 139, 15))
+                    painter.setPen(Qt.PenStyle.NoPen)
                     painter.setBrush(QBrush(grad))
-                    painter.drawEllipse(center, shock_r, shock_r)
+                    painter.drawEllipse(center, radius, radius)
+
+                    ring_pen = QPen(QColor(226, 232, 240, 170), 1.3)
+                    ring_pen.setStyle(Qt.PenStyle.DashLine)
+                    painter.setPen(ring_pen)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawEllipse(center, radius, radius)
+
+                    ratio = max(0.0, min(1.0, time_left / 18.0))
+                    arc_rect = QRectF(sx - radius, sy - radius, radius * 2.0, radius * 2.0)
+                    painter.setPen(QPen(QColor("#E2E8F0"), 2.4))
+                    painter.drawArc(arc_rect, 90 * 16, int(-ratio * 360.0 * 16))
+                    self._draw_timer_pill(painter, center, f"{time_left:.1f}s", QColor("#E2E8F0"))
+
+                elif u_type == "molotov":
+                    radius = (150.0 / safe_scale) * eff
+                    if state == "airborne":
+                        self._draw_airborne_grenade(painter, center, QColor("#FF6D00"), "MOL", eff)
+                        continue
+                    grad = QRadialGradient(center, radius)
+                    grad.setColorAt(0.0, QColor(255, 179, 0, int(155 + 45 * pulse)))
+                    grad.setColorAt(0.55, QColor(255, 61, 0, int(135 + 35 * pulse)))
+                    grad.setColorAt(1.0, QColor(255, 23, 68, 18))
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(QBrush(grad))
+                    painter.drawEllipse(center, radius, radius)
+
+                    inner_r = radius * (0.58 + 0.08 * pulse)
+                    ember_pen = QPen(QColor(255, 213, 79, 185), 1.3)
+                    ember_pen.setStyle(Qt.PenStyle.DotLine)
+                    painter.setPen(ember_pen)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawEllipse(center, inner_r, inner_r)
+
+                    ratio = max(0.0, min(1.0, time_left / 7.0))
+                    arc_rect = QRectF(sx - radius, sy - radius, radius * 2.0, radius * 2.0)
+                    painter.setPen(QPen(QColor("#FFB300"), 2.4))
+                    painter.drawArc(arc_rect, 90 * 16, int(-ratio * 360.0 * 16))
+                    self._draw_timer_pill(painter, center, f"{time_left:.1f}s", QColor("#FFB300"))
+
+                elif u_type in ("flash", "he"):
+                    accent = QColor("#FFF59D") if u_type == "flash" else QColor("#FF1744")
+                    tag = "FLS" if u_type == "flash" else "HE"
+                    if state == "airborne":
+                        self._draw_airborne_grenade(painter, center, accent, tag, eff)
+                    else:
+                        shock_r = max(14.0, (95.0 / safe_scale) * eff)
+                        grad = QRadialGradient(center, shock_r)
+                        if u_type == "flash":
+                            grad.setColorAt(0.0, QColor(255, 255, 255, 200))
+                            grad.setColorAt(0.6, QColor(255, 245, 157, 85))
+                            grad.setColorAt(1.0, QColor(255, 255, 255, 0))
+                        else:
+                            grad.setColorAt(0.0, QColor(255, 87, 34, 185))
+                            grad.setColorAt(0.65, QColor(255, 23, 68, 75))
+                            grad.setColorAt(1.0, QColor(255, 23, 68, 0))
+                        painter.setPen(QPen(accent, 1.8))
+                        painter.setBrush(QBrush(grad))
+                        painter.drawEllipse(center, shock_r, shock_r)
+
+        # 2. In-flight airborne grenades with smooth fading trajectory trails
+        flying = frame.get("flying_grenades", [])
+        if isinstance(flying, list):
+            for proj in flying:
+                if not isinstance(proj, dict):
+                    continue
+                g_type = str(proj.get("type", "smoke")).lower()
+                hex_col, short_tag = _GRENADE_STYLE.get(g_type, ("#E2E8F0", "GRN"))
+                color = QColor(hex_col)
+
+                trail = proj.get("trail", [])
+                if isinstance(trail, list) and len(trail) >= 2:
+                    screen_pts: list[QPointF] = []
+                    for pt in trail:
+                        if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                            rx, ry = camera.world_to_radar(float(pt[0]), float(pt[1]))
+                            sx_t, sy_t = camera.radar_to_screen(rx, ry)
+                            screen_pts.append(QPointF(sx_t, sy_t))
+                    seg_count = len(screen_pts) - 1
+                    for idx in range(seg_count):
+                        t = (idx + 1) / float(seg_count)
+                        seg_col = QColor(color.red(), color.green(), color.blue(), int(35 + 205 * t))
+                        pen = QPen(seg_col, 1.2 + 1.6 * t, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+                        painter.setPen(pen)
+                        painter.drawLine(screen_pts[idx], screen_pts[idx + 1])
+
+                px, py = camera.world_to_radar(float(proj.get("x", 0.0)), float(proj.get("y", 0.0)))
+                sx, sy = camera.radar_to_screen(px, py)
+                self._draw_airborne_grenade(painter, QPointF(sx, sy), color, short_tag, eff)
+
+        # 3. Planted / Dropped C4 marker & live defuse progress ring
+        bomb_state = str(frame.get("bomb_state", "carried")).lower()
+        if bomb_state in ("planted", "dropped") and "bomb_x" in frame and "bomb_y" in frame:
+            bx, by = camera.world_to_radar(float(frame["bomb_x"]), float(frame["bomb_y"]))
+            bsx, bsy = camera.radar_to_screen(bx, by)
+            b_center = QPointF(bsx, bsy)
+            if bomb_state == "planted":
+                bomb_r = max(12.0, 15.0 * eff)
+                pulse_r = bomb_r + 6.0 * pulse
+                painter.setPen(QPen(QColor(255, 23, 68, int(190 - 110 * pulse)), 2.0))
+                painter.setBrush(QColor(255, 23, 68, 35))
+                painter.drawEllipse(b_center, pulse_r, pulse_r)
+
+                # 40s countdown arc
+                b_left = max(0.0, float(frame.get("bomb_time_left", frame.get("time_remaining_sec", 0.0))))
+                b_ratio = min(1.0, b_left / 40.0)
+                b_rect = QRectF(bsx - bomb_r, bsy - bomb_r, bomb_r * 2.0, bomb_r * 2.0)
+                painter.setPen(QPen(QColor("#FF1744"), 2.6))
+                painter.setBrush(QColor(13, 17, 23, 225))
+                painter.drawEllipse(b_center, bomb_r * 0.65, bomb_r * 0.65)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawArc(b_rect, 90 * 16, int(-b_ratio * 360.0 * 16))
+
+                # Defuse progress arc
+                if bool(frame.get("bomb_defuse_active", False)):
+                    d_prog = max(0.0, min(1.0, float(frame.get("bomb_defuse_progress", 0.0))))
+                    def_r = bomb_r + 4.5
+                    def_rect = QRectF(bsx - def_r, bsy - def_r, def_r * 2.0, def_r * 2.0)
+                    painter.setPen(QPen(QColor("#00E5FF"), 3.0))
+                    painter.drawArc(def_rect, 90 * 16, int(-d_prog * 360.0 * 16))
+                    self._draw_timer_pill(painter, QPointF(bsx, bsy - bomb_r - 12.0), "DEFUSING", QColor("#00E5FF"))
+
+                self._draw_timer_pill(painter, QPointF(bsx, bsy + bomb_r + 10.0), f"C4 {b_left:.1f}s", QColor("#FF1744"))
+            else:
+                d_r = 7.0
+                poly = QPolygonF([
+                    QPointF(bsx, bsy - d_r),
+                    QPointF(bsx + d_r, bsy),
+                    QPointF(bsx, bsy + d_r),
+                    QPointF(bsx - d_r, bsy),
+                ])
+                painter.setPen(QPen(QColor("#0D1117"), 1.5))
+                painter.setBrush(QColor("#FFB300"))
+                painter.drawPolygon(poly)
+                self._draw_timer_pill(painter, QPointF(bsx, bsy + 14.0), "C4", QColor("#FFB300"))
 
     @staticmethod
     def _draw_airborne_grenade(
         painter: QPainter,
         center: QPointF,
         color: QColor,
+        tag: str,
         eff_scale: float,
     ) -> None:
-        """Draw a crisp airborne projectile dot with subtle outer ring."""
-        r = max(3.5, 4.5 * eff_scale)
-        painter.setPen(QPen(color, 1.4))
-        painter.setBrush(QColor(13, 17, 23, 200))
-        painter.drawEllipse(center, r * 1.6, r * 1.6)
-        painter.setPen(Qt.PenStyle.NoPen)
+        """Draw a crisp moving airborne projectile dot with dark outline and short tag."""
+        r = max(4.0, 5.2 * eff_scale)
+        painter.setPen(QPen(QColor("#0D1117"), 2.2))
         painter.setBrush(color)
         painter.drawEllipse(center, r, r)
+
+        # Compact tag pill beside projectile
+        font = QFont("Consolas", 7, QFont.Weight.Bold)
+        painter.setFont(font)
+        metrics = QFontMetrics(font)
+        tw = float(metrics.horizontalAdvance(tag))
+        pill = QRectF(center.x() + r + 3.0, center.y() - 7.0, tw + 6.0, 14.0)
+        painter.setPen(QPen(color, 1.0))
+        painter.setBrush(QColor(13, 17, 23, 220))
+        painter.drawRoundedRect(pill, 3.0, 3.0)
+        painter.setPen(color)
+        painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, tag)
 
     @staticmethod
     def _draw_timer_pill(
@@ -863,19 +954,24 @@ class PlayerLayer(BaseRenderLayer):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawPath(arrow)
 
-        # 9. Compact Name + HP Label Below Token
+        # 9. HLTV-Style Real Name + Active Weapon Label Below Token
         name = str(player.get("name", "Player"))
-        label_text = f"{name} {hp}"
-        font = QFont("Consolas", 8, QFont.Weight.DemiBold)
+        if len(name) > 13:
+            name = name[:12] + "."
+        weapon = str(player.get("active_weapon", "")).strip()
+        if weapon.lower().startswith("weapon_"):
+            weapon = weapon[7:]
+        label_text = f"{name} [{weapon}]" if weapon and camera.zoom >= 1.1 else f"{name} {hp}"
+        font = QFont("Consolas", 8, QFont.Weight.Bold)
         painter.setFont(font)
         metrics = QFontMetrics(font)
         tw = float(metrics.horizontalAdvance(label_text))
         th = float(metrics.height())
-        lbl_rect = QRectF(sx - tw * 0.5 - 4.0, sy + radius + 5.0, tw + 8.0, th + 2.0)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(13, 17, 23, 180))
-        painter.drawRoundedRect(lbl_rect, 3.0, 3.0)
-        painter.setPen(QColor("#E6EDF3"))
+        lbl_rect = QRectF(sx - tw * 0.5 - 5.0, sy + radius + 5.0, tw + 10.0, th + 3.0)
+        painter.setPen(QPen(QColor(team_col.red(), team_col.green(), team_col.blue(), 110), 0.8))
+        painter.setBrush(QColor(13, 17, 23, 215))
+        painter.drawRoundedRect(lbl_rect, 3.5, 3.5)
+        painter.setPen(QColor("#F0F6FC"))
         painter.drawText(lbl_rect, Qt.AlignmentFlag.AlignCenter, label_text)
 
         painter.restore()
@@ -923,7 +1019,12 @@ class LaserCombatLayer(BaseRenderLayer):
             team_col = _COLOR_T if attacker_side == "T" else _COLOR_CT
 
             if evt_type == "weapon_fire":
-                pen = QPen(QColor(team_col.red(), team_col.green(), team_col.blue(), 90), 1.3)
+                # Crisp HLTV gunfire muzzle flash + directional tracer beam
+                muzzle_col = QColor("#FFF59D")
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(255, 245, 157, 215))
+                painter.drawEllipse(start, 3.2, 3.2)
+                pen = QPen(QColor(team_col.red(), team_col.green(), team_col.blue(), 135), 1.6)
                 pen.setStyle(Qt.PenStyle.DashLine)
                 painter.setPen(pen)
                 painter.drawLine(start, end)
@@ -1240,12 +1341,122 @@ class DebugGraphLayer(BaseRenderLayer):
             painter.drawText(tag_rect, Qt.AlignmentFlag.AlignCenter, nid)
 
 
+class TacticOverlayLayer(BaseRenderLayer):
+    """Interactive Tactic Board overlay drawing user arrows, draft trails, and placed utilities."""
+
+    def __init__(self) -> None:
+        super().__init__(name="TacticOverlayLayer", z_order=6, enabled=False)
+
+    def render(
+        self,
+        painter: QPainter,
+        frame: dict[str, Any],
+        camera: CameraState,
+        context: dict[str, Any],
+    ) -> None:
+        """Render user-placed arrows, live drag previews, and utility throw/landing arcs."""
+        board = context.get("tactic_board_data")
+        if not isinstance(board, dict):
+            return
+
+        eff = camera.effective_scale()
+        safe_scale = camera.scale if camera.scale != 0.0 else 5.0
+
+        # 1. Placed tactic utilities with optional throw-origin -> landing dashed line
+        for util in board.get("utilities", []):
+            if not isinstance(util, dict):
+                continue
+            u_type = str(util.get("type", "smoke")).lower()
+            hex_col, short_tag = _GRENADE_STYLE.get(u_type, ("#E2E8F0", "SMK"))
+            col = QColor(hex_col)
+            lx, ly = camera.world_to_radar(float(util.get("x", 0.0)), float(util.get("y", 0.0)))
+            lsx, lsy = camera.radar_to_screen(lx, ly)
+            l_pt = QPointF(lsx, lsy)
+
+            if util.get("origin_x") is not None and util.get("origin_y") is not None:
+                ox, oy = camera.world_to_radar(float(util["origin_x"]), float(util["origin_y"]))
+                osx, osy = camera.radar_to_screen(ox, oy)
+                o_pt = QPointF(osx, osy)
+                arc_pen = QPen(col, 1.8)
+                arc_pen.setStyle(Qt.PenStyle.DashLine)
+                painter.setPen(arc_pen)
+                painter.drawLine(o_pt, l_pt)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(col)
+                painter.drawEllipse(o_pt, 4.0, 4.0)
+
+            cs_radius = 144.0 if u_type == "smoke" else (150.0 if u_type == "molotov" else 90.0)
+            r_px = max(12.0, (cs_radius / safe_scale) * eff)
+            painter.setPen(QPen(col, 1.8))
+            painter.setBrush(QColor(col.red(), col.green(), col.blue(), 42))
+            painter.drawEllipse(l_pt, r_px, r_px)
+
+            font = QFont("Consolas", 8, QFont.Weight.Bold)
+            painter.setFont(font)
+            metrics = QFontMetrics(font)
+            tw = float(metrics.horizontalAdvance(short_tag))
+            pill = QRectF(lsx - tw * 0.5 - 5.0, lsy - 8.0, tw + 10.0, 16.0)
+            painter.setPen(QPen(col, 1.0))
+            painter.setBrush(QColor(13, 17, 23, 225))
+            painter.drawRoundedRect(pill, 4.0, 4.0)
+            painter.setPen(col)
+            painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, short_tag)
+
+        # 2. Drawn directional route arrows (+ live draft arrow while mouse dragging)
+        arrows = list(board.get("arrows", []))
+        draft = board.get("draft_arrow")
+        if isinstance(draft, dict):
+            arrows.append(draft)
+
+        for arrow in arrows:
+            if not isinstance(arrow, dict):
+                continue
+            pts = arrow.get("points", [])
+            if not isinstance(pts, list) or len(pts) < 2:
+                continue
+            col = QColor(str(arrow.get("color", "#FFB300")))
+            screen_pts: list[QPointF] = []
+            for pt in pts:
+                if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                    rx, ry = camera.world_to_radar(float(pt[0]), float(pt[1]))
+                    sx, sy = camera.radar_to_screen(rx, ry)
+                    screen_pts.append(QPointF(sx, sy))
+            if len(screen_pts) < 2:
+                continue
+
+            path = QPainterPath(screen_pts[0])
+            for sp in screen_pts[1:]:
+                path.lineTo(sp)
+            painter.setPen(QPen(QColor(col.red(), col.green(), col.blue(), 75), 6.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(path)
+            painter.setPen(QPen(col, 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawPath(path)
+
+            # Arrowhead at end segment
+            p_prev = screen_pts[-2]
+            p_end = screen_pts[-1]
+            dx = p_end.x() - p_prev.x()
+            dy = p_end.y() - p_prev.y()
+            dist = math.hypot(dx, dy)
+            if dist > 2.0:
+                ux, uy = dx / dist, dy / dist
+                head_len = 13.0
+                head_w = 6.5
+                base = QPointF(p_end.x() - ux * head_len, p_end.y() - uy * head_len)
+                left = QPointF(base.x() - uy * head_w, base.y() + ux * head_w)
+                right = QPointF(base.x() + uy * head_w, base.y() - ux * head_w)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(col)
+                painter.drawPolygon(QPolygonF([p_end, left, right]))
+
+
 # ====================================================================
 # FACTORY HELPER
 # ====================================================================
 
 def create_default_layer_stack() -> list[BaseRenderLayer]:
-    """Instantiate and return all 8 decoupled render layers in ascending z_order."""
+    """Instantiate and return all decoupled render layers in ascending z_order."""
     return [
         MapRadarLayer(),
         HeatmapOverlayLayer(),
@@ -1253,6 +1464,7 @@ def create_default_layer_stack() -> list[BaseRenderLayer]:
         SoundRadiusLayer(),
         PlayerLayer(),
         LaserCombatLayer(),
+        TacticOverlayLayer(),
         AICoachLayer(),
         DebugGraphLayer(),
     ]

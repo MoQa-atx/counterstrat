@@ -75,5 +75,27 @@
     "z_split_threshold": null,
     "radar_image": "assets/maps/de_anubis_radar.png",
     "lower_radar_image": null
+  },
+  "de_overpass": {
+    "display_name": "Overpass",
+    "pos_x": -4831.0,
+    "pos_y": 1781.0,
+    "scale": 5.2,
+    "radar_size": 1024,
+    "has_z_split": false,
+    "z_split_threshold": null,
+    "radar_image": "assets/maps/de_overpass_radar.png",
+    "lower_radar_image": null
+  },
+  "de_train": {
+    "display_name": "Train",
+    "pos_x": -2308.0,
+    "pos_y": 2078.0,
+    "scale": 4.082077,
+    "radar_size": 1024,
+    "has_z_split": true,
+    "z_split_threshold": -200.0,
+    "radar_image": "assets/maps/de_train_radar.png",
+    "lower_radar_image": "assets/maps/de_train_lower_radar.png"
   }
 }

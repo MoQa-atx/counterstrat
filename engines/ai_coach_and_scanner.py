@@ -90,7 +90,7 @@ def _sort_mistakes_descending(items: list[dict[str, Any]]) -> list[dict[str, Any
         qsort = getattr(ds_library, "quick_sort", None)
         if callable(qsort):
             try:
-                sorted_res = qsort(list(items), key=lambda m: int(m.get("severity", 0)), reverse=True)
+                sorted_res = qsort(list(items), key_name="severity", descending=True)
                 if isinstance(sorted_res, list) and len(sorted_res) == len(items):
                     return sorted_res
             except TypeError:

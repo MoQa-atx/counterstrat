@@ -299,6 +299,8 @@ class MapCanvas(QWidget):
 
         self._is_panning: bool = False
         self._last_pan_pos: QPointF = QPointF(0.0, 0.0)
+        self.show_match_hud: bool = True
+        self.interaction_handler: Any = None
 
         self.load_map("de_mirage")
         self.add_layer(BlueprintFallbackLayer())
@@ -370,15 +372,33 @@ class MapCanvas(QWidget):
         self.extra_context[key] = value
         self.update()
 
+    def clear_state(self) -> None:
+        """Reset frame, pinned/hovered state, and dynamic overlay context cleanly."""
+        self.current_frame = self._empty_frame()
+        self.extra_context.clear()
+        self.hovered_player_id = None
+        self.pinned_player_id = None
+        self.camera.reset()
+        self.update()
+
     def _on_player_unpinned(self) -> None:
         """Clear pinned player state when requested by EventBus."""
         self.pinned_player_id = None
         self.update()
 
+    @property
+    def map_name(self) -> str:
+        """Return the currently loaded map identifier."""
+        return self.camera.map_name
+
     def _on_demo_loaded(self, payload: dict[str, Any]) -> None:
-        """Load map calibration and initial frame from a MatchPayloadDict."""
+        """Load map calibration and initial frame from a MatchPayloadDict cleanly."""
         if not isinstance(payload, dict):
             return
+        self.pinned_player_id = None
+        self.hovered_player_id = None
+        self.extra_context.pop("heatmap_payload", None)
+        self.extra_context.pop("ai_coach_plan", None)
         map_name = str(payload.get("map_name", "de_mirage"))
         self.load_map(map_name)
         frames = payload.get("frames")
@@ -530,6 +550,13 @@ class MapCanvas(QWidget):
             return
 
         if event.button() == Qt.MouseButton.LeftButton:
+            if callable(self.interaction_handler):
+                rx, ry = self.camera.screen_to_radar(pos.x(), pos.y())
+                wx, wy = self.camera.radar_to_world(rx, ry)
+                if self.interaction_handler("press", wx, wy, event.button()):
+                    self.update()
+                    event.accept()
+                    return
             hit_player = self._find_player_at_screen_pos(pos.x(), pos.y())
             if hit_player is not None:
                 self.pinned_player_id = str(hit_player.get("steam_id", ""))
@@ -554,6 +581,14 @@ class MapCanvas(QWidget):
             event.accept()
             return
 
+        if callable(self.interaction_handler):
+            rx, ry = self.camera.screen_to_radar(pos.x(), pos.y())
+            wx, wy = self.camera.radar_to_world(rx, ry)
+            if self.interaction_handler("move", wx, wy, event.buttons()):
+                self.update()
+                event.accept()
+                return
+
         hit_player = self._find_player_at_screen_pos(pos.x(), pos.y())
         new_hover_id = str(hit_player.get("steam_id")) if hit_player is not None else None
         if new_hover_id != self.hovered_player_id:
@@ -576,6 +611,14 @@ class MapCanvas(QWidget):
                 self.unsetCursor()
             event.accept()
             return
+        if event.button() == Qt.MouseButton.LeftButton and callable(self.interaction_handler):
+            pos = event.position()
+            rx, ry = self.camera.screen_to_radar(pos.x(), pos.y())
+            wx, wy = self.camera.radar_to_world(rx, ry)
+            if self.interaction_handler("release", wx, wy, event.button()):
+                self.update()
+                event.accept()
+                return
         super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
@@ -702,7 +745,9 @@ class MapCanvas(QWidget):
         painter.restore()
 
     def _draw_top_center_hud(self, painter: QPainter) -> None:
-        """Draw the embedded Top-Center Scoreboard, Clock, Bomb, and Floor HUD."""
+        """Draw the HLTV-style Top-Center Broadcast Scoreboard, Clock, Map, Bomb, and Floor HUD."""
+        if not self.show_match_hud:
+            return
         painter.save()
 
         t_score = int(self.current_frame.get("t_score", 0))
@@ -710,21 +755,27 @@ class MapCanvas(QWidget):
         round_num = int(self.current_frame.get("round_num", 1))
         time_rem = max(0.0, float(self.current_frame.get("time_remaining_sec", 0.0)))
         bomb_state = str(self.current_frame.get("bomb_state", "carried")).lower()
+        bomb_left = max(0.0, float(self.current_frame.get("bomb_time_left", time_rem)))
 
-        minutes = int(time_rem) // 60
-        seconds = int(time_rem) % 60
-        clock_text = f"{minutes:02d}:{seconds:02d}"
-        is_urgent = bomb_state == "planted" or time_rem < 10.0
+        if bomb_state == "planted":
+            clock_text = f"BOMB: {bomb_left:.1f}s"
+            is_urgent = True
+        else:
+            minutes = int(time_rem) // 60
+            seconds = int(time_rem) % 60
+            clock_text = f"{minutes:02d}:{seconds:02d}"
+            is_urgent = time_rem < 10.0
 
-        pill_w = 300.0
-        pill_h = 46.0
+        pill_w = 360.0
+        pill_h = 48.0
         pill_x = (self.width() - pill_w) * 0.5
         pill_y = 14.0
         pill_rect = QRectF(pill_x, pill_y, pill_w, pill_h)
 
         # Glass background pill
-        painter.setBrush(QColor(22, 27, 34, 225))
-        painter.setPen(QPen(QColor("#2A3444"), 1.0))
+        painter.setBrush(QColor(22, 27, 34, 232))
+        border_col = QColor("#FF1744") if bomb_state == "planted" else QColor("#2A3444")
+        painter.setPen(QPen(border_col, 1.3 if bomb_state == "planted" else 1.0))
         painter.drawRoundedRect(pill_rect, 10.0, 10.0)
 
         # Left T color accent bar (#FFB300)
@@ -740,7 +791,7 @@ class MapCanvas(QWidget):
 
         # T label and bold score
         side_font = QFont("Segoe UI", 9, QFont.Weight.Bold)
-        score_font = QFont("Segoe UI", 15, QFont.Weight.Bold)
+        score_font = QFont("Segoe UI", 16, QFont.Weight.Bold)
         painter.setFont(side_font)
         painter.setPen(QColor("#FFB300"))
         painter.drawText(
@@ -751,7 +802,7 @@ class MapCanvas(QWidget):
         painter.setFont(score_font)
         painter.setPen(QColor("#F0F6FC"))
         painter.drawText(
-            QRectF(pill_x + 36.0, pill_y, 46.0, pill_h),
+            QRectF(pill_x + 38.0, pill_y, 48.0, pill_h),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignCenter,
             str(t_score),
         )
@@ -760,7 +811,7 @@ class MapCanvas(QWidget):
         painter.setFont(score_font)
         painter.setPen(QColor("#F0F6FC"))
         painter.drawText(
-            QRectF(pill_x + pill_w - 86.0, pill_y, 46.0, pill_h),
+            QRectF(pill_x + pill_w - 86.0, pill_y, 48.0, pill_h),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignCenter,
             str(ct_score),
         )
@@ -772,31 +823,36 @@ class MapCanvas(QWidget):
             "CT",
         )
 
-        # Subtle vertical dividers around center clock section
+        # Subtle vertical dividers around center broadcast section
         painter.setPen(QPen(QColor("#2A3444"), 1.0))
-        painter.drawLine(QPointF(pill_x + 92.0, pill_y + 8.0), QPointF(pill_x + 92.0, pill_y + pill_h - 8.0))
+        painter.drawLine(QPointF(pill_x + 96.0, pill_y + 8.0), QPointF(pill_x + 96.0, pill_y + pill_h - 8.0))
         painter.drawLine(
-            QPointF(pill_x + pill_w - 92.0, pill_y + 8.0),
-            QPointF(pill_x + pill_w - 92.0, pill_y + pill_h - 8.0),
+            QPointF(pill_x + pill_w - 96.0, pill_y + 8.0),
+            QPointF(pill_x + pill_w - 96.0, pill_y + pill_h - 8.0),
         )
 
-        # Center round clock and round tag
-        clock_font = QFont("Consolas", 13, QFont.Weight.Bold)
+        # Center round clock / flashing bomb timer and round + map tag
+        clock_font = QFont("Consolas", 12, QFont.Weight.Bold)
         painter.setFont(clock_font)
-        painter.setPen(QColor("#FF1744") if is_urgent else QColor("#E6EDF3"))
+        if bomb_state == "planted":
+            flash_alpha = 180 + int(75 * math.sin(time.monotonic() * 8.0))
+            painter.setPen(QColor(255, 23, 68, max(120, min(255, flash_alpha))))
+        else:
+            painter.setPen(QColor("#FF1744") if is_urgent else QColor("#E6EDF3"))
         painter.drawText(
-            QRectF(pill_x + 92.0, pill_y + 3.0, pill_w - 184.0, 24.0),
+            QRectF(pill_x + 96.0, pill_y + 4.0, pill_w - 192.0, 23.0),
             Qt.AlignmentFlag.AlignCenter,
             clock_text,
         )
 
-        round_font = QFont("Consolas", 8, QFont.Weight.DemiBold)
+        round_font = QFont("Consolas", 8, QFont.Weight.Bold)
         painter.setFont(round_font)
         painter.setPen(QColor("#8B949E"))
+        map_tag = self.camera.map_name.upper()
         painter.drawText(
-            QRectF(pill_x + 92.0, pill_y + 25.0, pill_w - 184.0, 16.0),
+            QRectF(pill_x + 96.0, pill_y + 26.0, pill_w - 192.0, 16.0),
             Qt.AlignmentFlag.AlignCenter,
-            f"R{round_num}",
+            f"ROUND {round_num} | {map_tag}",
         )
 
         # Sub-badges below the scoreboard pill
