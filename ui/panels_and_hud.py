@@ -260,18 +260,18 @@ def _binary_search_index(values: Sequence[int], target: int) -> int:
 # Palette, theme, and constants
 # ---------------------------------------------------------------------------
 
-COLOR_BG: str = "#0D1117"
-COLOR_PANEL: str = "#161B22"
-COLOR_SURFACE: str = "#161B22"
-COLOR_BORDER: str = "#21262D"
-COLOR_TEXT: str = "#E6EDF3"
-COLOR_MUTED: str = "#8B949E"
-COLOR_CYAN: str = "#00E5FF"
-COLOR_AMBER: str = "#FFB300"
-COLOR_GREEN: str = "#00E676"
-COLOR_RED: str = "#FF1744"
-COLOR_T_SIDE: str = "#FFB300"
-COLOR_CT_SIDE: str = "#00E5FF"
+COLOR_BG: str = "#0B0D11"
+COLOR_PANEL: str = "#12151C"
+COLOR_SURFACE: str = "#181C25"
+COLOR_BORDER: str = "#242A36"
+COLOR_TEXT: str = "#EDF0F5"
+COLOR_MUTED: str = "#949EAE"
+COLOR_CYAN: str = "#4C8BF5"
+COLOR_AMBER: str = "#D49B38"
+COLOR_GREEN: str = "#3BA56B"
+COLOR_RED: str = "#D94B4B"
+COLOR_T_SIDE: str = "#D49B38"
+COLOR_CT_SIDE: str = "#5390D9"
 
 TOAST_VISIBLE_MS: int = 3500
 TOAST_DEDUPE_SEC: float = 1.5

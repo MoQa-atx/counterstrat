@@ -205,14 +205,14 @@ class BlueprintFallbackLayer(BaseRenderLayer):
         x1, y1 = camera.radar_to_screen(camera.radar_size, camera.radar_size)
         box_rect = QRectF(x0, y0, x1 - x0, y1 - y0)
 
-        # Radar canvas surface
+        # Radar canvas surface (matte obsidian)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#111822"))
+        painter.setBrush(QColor("#101319"))
         painter.drawRect(box_rect)
 
-        # 16x16 tactical grid (64-px minor intervals, 256-px major intervals)
-        minor_pen = QPen(QColor("#1C2533"), 1.0)
-        major_pen = QPen(QColor("#263447"), 1.25)
+        # Subtle 16x16 structural grid
+        minor_pen = QPen(QColor("#171C24"), 1.0)
+        major_pen = QPen(QColor("#1E2430"), 1.0)
         step = camera.radar_size / 16.0
 
         for idx in range(1, 16):
@@ -226,43 +226,39 @@ class BlueprintFallbackLayer(BaseRenderLayer):
             _, hy = camera.radar_to_screen(0.0, pos)
             painter.drawLine(QPointF(x0, hy), QPointF(x1, hy))
 
-        # Outer tactical frame border
-        painter.setPen(QPen(QColor("#2A3444"), 1.5))
+        # Hairline outer frame border (calm, no neon glow)
+        painter.setPen(QPen(QColor("#242A36"), 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(box_rect)
 
-        # Corner alignment brackets drawn via QPainterPath
-        bracket_len = max(12.0, min(28.0, (x1 - x0) * 0.035))
+        # Subtle corner alignment ticks
+        bracket_len = max(10.0, min(20.0, (x1 - x0) * 0.025))
         bracket_path = QPainterPath()
-        # Top-left
         bracket_path.moveTo(x0, y0 + bracket_len)
         bracket_path.lineTo(x0, y0)
         bracket_path.lineTo(x0 + bracket_len, y0)
-        # Top-right
         bracket_path.moveTo(x1 - bracket_len, y0)
         bracket_path.lineTo(x1, y0)
         bracket_path.lineTo(x1, y0 + bracket_len)
-        # Bottom-right
         bracket_path.moveTo(x1, y1 - bracket_len)
         bracket_path.lineTo(x1, y1)
         bracket_path.lineTo(x1 - bracket_len, y1)
-        # Bottom-left
         bracket_path.moveTo(x0 + bracket_len, y1)
         bracket_path.lineTo(x0, y1)
         bracket_path.lineTo(x0, y1 - bracket_len)
 
-        painter.setPen(QPen(QColor("#00E5FF"), 2.0))
+        painter.setPen(QPen(QColor("#384152"), 1.4))
         painter.drawPath(bracket_path)
 
         # Coordinate axis labels at major ticks
         axis_font = QFont("Consolas", 8)
         painter.setFont(axis_font)
-        painter.setPen(QColor("#52647A"))
+        painter.setPen(QColor("#4B5566"))
         for tick_idx in range(0, 5):
             coord_val = int(tick_idx * (camera.radar_size / 4.0))
             lx, _ = camera.radar_to_screen(float(coord_val), 0.0)
             painter.drawText(QPointF(lx + 4.0, y0 + 13.0), str(coord_val))
-            if tick_idx > 0:
+            if 0 < tick_idx < 4:
                 _, ly = camera.radar_to_screen(0.0, float(coord_val))
                 painter.drawText(QPointF(x0 + 5.0, ly - 4.0), str(coord_val))
 
@@ -279,7 +275,7 @@ class BlueprintFallbackLayer(BaseRenderLayer):
 class MapCanvas(QWidget):
     """Plug-and-play 2D tactical map viewport powered by QPainter."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, connect_bus: bool = True) -> None:
         super().__init__(parent)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -298,13 +294,18 @@ class MapCanvas(QWidget):
         self.pinned_player_id: str | None = None
 
         self._is_panning: bool = False
+        self._pan_button: Qt.MouseButton | None = None
+        self._pan_start_pos: QPointF = QPointF(0.0, 0.0)
+        self._pan_moved_dist: float = 0.0
         self._last_pan_pos: QPointF = QPointF(0.0, 0.0)
+        self._space_pan_held: bool = False
         self.show_match_hud: bool = True
         self.interaction_handler: Any = None
 
         self.load_map("de_mirage")
         self.add_layer(BlueprintFallbackLayer())
-        self._connect_event_bus()
+        if connect_bus:
+            self._connect_event_bus()
 
     @staticmethod
     def _empty_frame() -> dict[str, Any]:
@@ -365,6 +366,16 @@ class MapCanvas(QWidget):
     def reset_view(self) -> None:
         """Reset camera zoom and pan to default framing."""
         self.camera.reset()
+        self.update()
+
+    def zoom_in(self) -> None:
+        """Zoom in smoothly around the center of the viewport."""
+        self.camera.zoom_at_screen_point(1.18, self.width() * 0.5, self.height() * 0.5)
+        self.update()
+
+    def zoom_out(self) -> None:
+        """Zoom out smoothly around the center of the viewport."""
+        self.camera.zoom_at_screen_point(1.0 / 1.18, self.width() * 0.5, self.height() * 0.5)
         self.update()
 
     def set_context_value(self, key: str, value: Any) -> None:
@@ -540,20 +551,35 @@ class MapCanvas(QWidget):
         event.accept()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        """Handle right-click pan start and left-click player pinning."""
+        """Handle panning (Middle/Right/Space+Left), Tactic interaction, and player pinning."""
         pos = event.position()
-        if event.button() == Qt.MouseButton.RightButton:
+        btn = event.button()
+
+        if btn == Qt.MouseButton.MiddleButton or (btn == Qt.MouseButton.LeftButton and self._space_pan_held):
             self._is_panning = True
+            self._pan_button = btn
+            self._pan_start_pos = pos
             self._last_pan_pos = pos
+            self._pan_moved_dist = 0.0
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
 
-        if event.button() == Qt.MouseButton.LeftButton:
+        if btn == Qt.MouseButton.RightButton:
+            self._is_panning = True
+            self._pan_button = btn
+            self._pan_start_pos = pos
+            self._last_pan_pos = pos
+            self._pan_moved_dist = 0.0
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+            return
+
+        if btn == Qt.MouseButton.LeftButton:
             if callable(self.interaction_handler):
                 rx, ry = self.camera.screen_to_radar(pos.x(), pos.y())
                 wx, wy = self.camera.radar_to_world(rx, ry)
-                if self.interaction_handler("press", wx, wy, event.button()):
+                if self.interaction_handler("press", wx, wy, btn):
                     self.update()
                     event.accept()
                     return
@@ -569,11 +595,12 @@ class MapCanvas(QWidget):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        """Handle camera panning and player hover detection."""
+        """Handle camera panning, Tactic Board dragging, and player hover detection."""
         pos = event.position()
         if self._is_panning:
             dx = pos.x() - self._last_pan_pos.x()
             dy = pos.y() - self._last_pan_pos.y()
+            self._pan_moved_dist += math.hypot(dx, dy)
             self.camera.offset_x += dx
             self.camera.offset_y += dy
             self._last_pan_pos = pos
@@ -602,48 +629,72 @@ class MapCanvas(QWidget):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        """End right-click camera pan and restore cursor."""
-        if event.button() == Qt.MouseButton.RightButton and self._is_panning:
+        """End camera pan, trigger context menu on short right-click, or finish Tactic drag."""
+        btn = event.button()
+        if self._is_panning and (btn == self._pan_button or btn in (Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton, Qt.MouseButton.LeftButton)):
+            was_right = self._pan_button == Qt.MouseButton.RightButton
+            moved = self._pan_moved_dist
             self._is_panning = False
+            self._pan_button = None
             if self.hovered_player_id is not None:
                 self.setCursor(Qt.CursorShape.PointingHandCursor)
             else:
                 self.unsetCursor()
+            # Short right-click (<= 4px drag) triggers Tactic Board context menu
+            if was_right and moved <= 4.0 and callable(self.interaction_handler):
+                pos = event.position()
+                rx, ry = self.camera.screen_to_radar(pos.x(), pos.y())
+                wx, wy = self.camera.radar_to_world(rx, ry)
+                self.interaction_handler("context_menu", wx, wy, event.globalPosition().toPoint())
             event.accept()
             return
-        if event.button() == Qt.MouseButton.LeftButton and callable(self.interaction_handler):
+        if btn == Qt.MouseButton.LeftButton and callable(self.interaction_handler):
             pos = event.position()
             rx, ry = self.camera.screen_to_radar(pos.x(), pos.y())
             wx, wy = self.camera.radar_to_world(rx, ry)
-            if self.interaction_handler("release", wx, wy, event.button()):
+            if self.interaction_handler("release", wx, wy, btn):
                 self.update()
                 event.accept()
                 return
         super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
-        """Reset camera view on right-button double-click."""
+        """Reset camera on right double-click, or edit object on left double-click in Tactic Board."""
         if event.button() == Qt.MouseButton.RightButton:
             self._is_panning = False
+            self._pan_button = None
             self.unsetCursor()
             self.reset_view()
             event.accept()
             return
+        if event.button() == Qt.MouseButton.LeftButton and callable(self.interaction_handler):
+            pos = event.position()
+            rx, ry = self.camera.screen_to_radar(pos.x(), pos.y())
+            wx, wy = self.camera.radar_to_world(rx, ry)
+            if self.interaction_handler("double_click", wx, wy, event.button()):
+                self.update()
+                event.accept()
+                return
         super().mouseDoubleClickEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        """Handle keyboard shortcuts: R resets view, F toggles split floor."""
-        key = event.key()
-        if key == Qt.Key.Key_R:
-            self.reset_view()
-            event.accept()
-            return
-        if key == Qt.Key.Key_F and self.camera.has_z_split:
-            self.camera.active_floor = "LOWER" if self.camera.active_floor == "UPPER" else "UPPER"
-            self.update()
+        """Handle Space-pan in Tactic Board mode."""
+        if event.key() == Qt.Key.Key_Space and callable(self.interaction_handler) and not event.isAutoRepeat():
+            self._space_pan_held = True
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
             event.accept()
             return
         super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event: QKeyEvent) -> None:
+        """Release Space-pan cursor."""
+        if event.key() == Qt.Key.Key_Space and self._space_pan_held and not event.isAutoRepeat():
+            self._space_pan_held = False
+            if not self._is_panning:
+                self.unsetCursor()
+            event.accept()
+            return
+        super().keyReleaseEvent(event)
 
     # ------------------------------------------------------------------
     # Fault-Tolerant Painting & Embedded Vector HUD
@@ -655,8 +706,8 @@ class MapCanvas(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
-        # Viewport background
-        painter.fillRect(self.rect(), QColor("#0D1117"))
+        # Viewport background (deep matte obsidian)
+        painter.fillRect(self.rect(), QColor("#0B0D11"))
 
         render_context: dict[str, Any] = dict(self.extra_context)
         render_context["hovered_player_id"] = self.hovered_player_id
@@ -772,35 +823,35 @@ class MapCanvas(QWidget):
         pill_y = 14.0
         pill_rect = QRectF(pill_x, pill_y, pill_w, pill_h)
 
-        # Glass background pill
-        painter.setBrush(QColor(22, 27, 34, 232))
-        border_col = QColor("#FF1744") if bomb_state == "planted" else QColor("#2A3444")
-        painter.setPen(QPen(border_col, 1.3 if bomb_state == "planted" else 1.0))
-        painter.drawRoundedRect(pill_rect, 10.0, 10.0)
+        # Glass background pill (refined matte surface + hairline border)
+        painter.setBrush(QColor(18, 21, 28, 238))
+        border_col = QColor("#D94B4B") if bomb_state == "planted" else QColor("#242A36")
+        painter.setPen(QPen(border_col, 1.2 if bomb_state == "planted" else 1.0))
+        painter.drawRoundedRect(pill_rect, 8.0, 8.0)
 
-        # Left T color accent bar (#FFB300)
-        t_bar = QRectF(pill_x + 8.0, pill_y + 9.0, 4.0, pill_h - 18.0)
+        # Left T color accent bar (#D49B38 tactical sand/gold)
+        t_bar = QRectF(pill_x + 8.0, pill_y + 9.0, 3.5, pill_h - 18.0)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#FFB300"))
-        painter.drawRoundedRect(t_bar, 2.0, 2.0)
+        painter.setBrush(QColor("#D49B38"))
+        painter.drawRoundedRect(t_bar, 1.8, 1.8)
 
-        # Right CT color accent bar (#00E5FF)
-        ct_bar = QRectF(pill_x + pill_w - 12.0, pill_y + 9.0, 4.0, pill_h - 18.0)
-        painter.setBrush(QColor("#00E5FF"))
-        painter.drawRoundedRect(ct_bar, 2.0, 2.0)
+        # Right CT color accent bar (#5390D9 tactical steel blue)
+        ct_bar = QRectF(pill_x + pill_w - 11.5, pill_y + 9.0, 3.5, pill_h - 18.0)
+        painter.setBrush(QColor("#5390D9"))
+        painter.drawRoundedRect(ct_bar, 1.8, 1.8)
 
         # T label and bold score
-        side_font = QFont("Segoe UI", 9, QFont.Weight.Bold)
-        score_font = QFont("Segoe UI", 16, QFont.Weight.Bold)
+        side_font = QFont("Segoe UI", 9, QFont.Weight.DemiBold)
+        score_font = QFont("Consolas", 15, QFont.Weight.Bold)
         painter.setFont(side_font)
-        painter.setPen(QColor("#FFB300"))
+        painter.setPen(QColor("#D49B38"))
         painter.drawText(
             QRectF(pill_x + 18.0, pill_y, 24.0, pill_h),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
             "T",
         )
         painter.setFont(score_font)
-        painter.setPen(QColor("#F0F6FC"))
+        painter.setPen(QColor("#EDF0F5"))
         painter.drawText(
             QRectF(pill_x + 38.0, pill_y, 48.0, pill_h),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignCenter,
@@ -809,14 +860,14 @@ class MapCanvas(QWidget):
 
         # CT bold score and label
         painter.setFont(score_font)
-        painter.setPen(QColor("#F0F6FC"))
+        painter.setPen(QColor("#EDF0F5"))
         painter.drawText(
             QRectF(pill_x + pill_w - 86.0, pill_y, 48.0, pill_h),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignCenter,
             str(ct_score),
         )
         painter.setFont(side_font)
-        painter.setPen(QColor("#00E5FF"))
+        painter.setPen(QColor("#5390D9"))
         painter.drawText(
             QRectF(pill_x + pill_w - 42.0, pill_y, 24.0, pill_h),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
@@ -824,35 +875,35 @@ class MapCanvas(QWidget):
         )
 
         # Subtle vertical dividers around center broadcast section
-        painter.setPen(QPen(QColor("#2A3444"), 1.0))
+        painter.setPen(QPen(QColor("#242A36"), 1.0))
         painter.drawLine(QPointF(pill_x + 96.0, pill_y + 8.0), QPointF(pill_x + 96.0, pill_y + pill_h - 8.0))
         painter.drawLine(
             QPointF(pill_x + pill_w - 96.0, pill_y + 8.0),
             QPointF(pill_x + pill_w - 96.0, pill_y + pill_h - 8.0),
         )
 
-        # Center round clock / flashing bomb timer and round + map tag
+        # Center round clock / bomb timer and round + map tag
         clock_font = QFont("Consolas", 12, QFont.Weight.Bold)
         painter.setFont(clock_font)
         if bomb_state == "planted":
-            flash_alpha = 180 + int(75 * math.sin(time.monotonic() * 8.0))
-            painter.setPen(QColor(255, 23, 68, max(120, min(255, flash_alpha))))
+            flash_alpha = 190 + int(65 * math.sin(time.monotonic() * 7.0))
+            painter.setPen(QColor(217, 75, 75, max(140, min(255, flash_alpha))))
         else:
-            painter.setPen(QColor("#FF1744") if is_urgent else QColor("#E6EDF3"))
+            painter.setPen(QColor("#D94B4B") if is_urgent else QColor("#EDF0F5"))
         painter.drawText(
             QRectF(pill_x + 96.0, pill_y + 4.0, pill_w - 192.0, 23.0),
             Qt.AlignmentFlag.AlignCenter,
             clock_text,
         )
 
-        round_font = QFont("Consolas", 8, QFont.Weight.Bold)
+        round_font = QFont("Consolas", 8, QFont.Weight.DemiBold)
         painter.setFont(round_font)
-        painter.setPen(QColor("#8B949E"))
-        map_tag = self.camera.map_name.upper()
+        painter.setPen(QColor("#949EAE"))
+        map_tag = self.camera.display_name.upper()
         painter.drawText(
             QRectF(pill_x + 96.0, pill_y + 26.0, pill_w - 192.0, 16.0),
             Qt.AlignmentFlag.AlignCenter,
-            f"ROUND {round_num} | {map_tag}",
+            f"ROUND {round_num}  |  {map_tag}",
         )
 
         # Sub-badges below the scoreboard pill

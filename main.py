@@ -1,20 +1,23 @@
-"""Main desktop application shell and teammate module bridge for CS2 StratLab.
+"""CS2 StratLab - 60 FPS 2D Replay Analyzer, Macro AI Coach & Interactive Tactic Board.
 
-Implements a 3-screen HLTV-grade desktop suite via QStackedWidget:
-- Screen 0 (Main Menu): Open .DEM Replay (async QThreadPool with progress bar),
-  Tactic Board launcher, Built-In Mirage Sandbox, Recent Matches (LRUCache + JSON),
-  and Trie-backed Quick Search.
-- Screen 1 (2D Replay & Analysis): Real demoparser2 replay with flying grenades,
-  HLTV broadcast header, live KillfeedWidget, TabScoreboardModal, PinInspectorDrawer,
-  AI Coach, 6-Rule Mistake Scanner, EconomyAdvisor, and Close Demo / Return to Menu.
-- Screen 2 (Interactive Tactic Board): Full map selector, drag-and-drop 5T/5CT
-  tokens, directional route arrows, Smoke/Molotov/Flash/HE placement with throw
-  arcs, ActionStack Undo/Redo, TaskQueue phased playback, and STRAT-V1 ShareCodes.
+Implements a refined 3-screen desktop application shell (QStackedWidget):
+- Screen 0 (Main Menu): Visual map thumbnail grid from official Valve radars,
+  Open .DEM Replay (Ctrl+O), Tactic Board launcher, Mirage Demo Sandbox,
+  Recent Matches (LRUCache + JSON), and ZOULLES Trie quick search.
+- Screen 1 (2D Replay): Continuous QElapsedTimer-driven 60 FPS frame interpolation
+  (players, shortest-angle yaw, flying grenade tips, timers), throttled sidebar
+  refresh, KillfeedWidget, TabScoreboardModal, PinInspectorDrawer, AI Coach,
+  6-Rule Mistake Scanner, EconomyAdvisor, and Close Demo (Ctrl+W).
+- Screen 2 (Interactive Tactic Board): Unified editable object model (spawnable
+  T/CT players, freehand pen, arrows, sightlines, smokes, molotovs, flashes, HEs,
+  C4 bomb, text notes, eraser), world-space hit-testing, drag/move/rename/duplicate/
+  delete, ActionStack Undo/Redo, TaskQueue phased playback, and ShareCodes.
 """
 
 from __future__ import annotations
 
 import contextlib
+import copy
 import importlib
 import json
 import math
@@ -23,9 +26,9 @@ import sys
 import time
 from typing import Any, Callable
 
-# Pre-import pandas/pyarrow/polars/demoparser2 safely (bypassing PySide6 6.12's
-# shibokensupport import hook if PySide6 was already imported by a test runner).
+
 def _safe_preload_data_stack() -> None:
+    """Pre-import pandas/pyarrow/polars/demoparser2 safely before PySide6 import hooks."""
     sl_mod = sys.modules.get("shibokensupport.signature.loader")
     sf_mod = sys.modules.get("shibokensupport.feature")
     orig_sl = getattr(sl_mod, "feature_imported", None) if sl_mod is not None else None
@@ -53,11 +56,23 @@ def _safe_preload_data_stack() -> None:
 
 _safe_preload_data_stack()
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut
+from PySide6.QtCore import QElapsedTimer, QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import (
+    QAction,
+    QBrush,
+    QColor,
+    QFont,
+    QIcon,
+    QKeyEvent,
+    QLinearGradient,
+    QPainter,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -68,13 +83,17 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
     QSlider,
     QStackedWidget,
     QTabWidget,
+    QTextEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -86,6 +105,7 @@ if str(_ROOT_DIR) not in sys.path:
 from core.event_bus import EventBus
 from core.graph_engine import MapGraph
 from engines.ai_coach_and_scanner import MacroAICoachEngine, SmartMistakeScanner
+from ui.icons import make_toggle_icon, make_vector_icon
 from ui.map_canvas import MapCanvas
 from ui.render_layers import create_default_layer_stack
 
@@ -104,9 +124,154 @@ _COMPETITIVE_MAPS: tuple[tuple[str, str], ...] = (
     ("de_train", "Train"),
 )
 
+_MENU_FEATURED_MAPS: tuple[tuple[str, str], ...] = _COMPETITIVE_MAPS[:7]
+
+_PLAYBACK_SPEEDS: tuple[float, ...] = (0.25, 0.5, 1.0, 2.0, 4.0)
+
+_TACTIC_SWATCHES: tuple[tuple[str, str], ...] = (
+    ("#D49B38", "T Gold"),
+    ("#5390D9", "CT Blue"),
+    ("#EDF0F5", "White"),
+    ("#D94B4B", "Alert Red"),
+    ("#3BA56B", "Safe Green"),
+)
+
+_STROKE_WIDTHS: tuple[tuple[str, float], ...] = (
+    ("Thin", 1.8),
+    ("Medium", 2.8),
+    ("Thick", 4.2),
+)
+
 
 # ====================================================================
-# 1. TEAMMATE DECOUPLING LAYER (SafeModuleBridge)
+# 1. CONTINUOUS 60 FPS FRAME INTERPOLATOR
+# ====================================================================
+
+def interpolate_frames(
+    frame_a: dict[str, Any],
+    frame_b: dict[str, Any],
+    alpha: float,
+) -> dict[str, Any]:
+    """Interpolate players, shortest-angle yaw, flying grenades, and timers at 60 FPS.
+
+    Skips linear position interpolation if player displacement exceeds 350.0 world
+    units between frame_a and frame_b so spawns/round resets never rubber-band.
+    """
+    t = max(0.0, min(1.0, float(alpha)))
+    if t <= 0.001 or frame_a is frame_b:
+        return frame_a
+
+    # 1. Players interpolation (matched by steam_id, <= 350.0u teleport guard)
+    b_players_by_id: dict[str, dict[str, Any]] = {}
+    for pb in frame_b.get("players", []):
+        if isinstance(pb, dict) and pb.get("is_alive", False):
+            b_players_by_id[str(pb.get("steam_id", ""))] = pb
+
+    interp_players: list[dict[str, Any]] = []
+    for pa in frame_a.get("players", []):
+        if not isinstance(pa, dict):
+            continue
+        sid = str(pa.get("steam_id", ""))
+        pb = b_players_by_id.get(sid) if pa.get("is_alive", False) else None
+        if pb is not None:
+            ax, ay, az = float(pa.get("x", 0.0)), float(pa.get("y", 0.0)), float(pa.get("z", 0.0))
+            bx, by, bz = float(pb.get("x", 0.0)), float(pb.get("y", 0.0)), float(pb.get("z", 0.0))
+            dist = math.hypot(bx - ax, by - ay)
+            if dist <= 350.0:
+                yaw_a = float(pa.get("yaw", 0.0))
+                yaw_b = float(pb.get("yaw", 0.0))
+                delta_yaw = ((yaw_b - yaw_a + 180.0) % 360.0) - 180.0
+                yaw_interp = (yaw_a + delta_yaw * t) % 360.0
+
+                fl_a = float(pa.get("flash_duration_left", 0.0))
+                fl_b = float(pb.get("flash_duration_left", 0.0))
+                p_copy = dict(pa)
+                p_copy["x"] = ax + (bx - ax) * t
+                p_copy["y"] = ay + (by - ay) * t
+                p_copy["z"] = az + (bz - az) * t
+                p_copy["yaw"] = yaw_interp
+                p_copy["flash_duration_left"] = max(0.0, fl_a + (fl_b - fl_a) * t)
+                interp_players.append(p_copy)
+                continue
+        interp_players.append(pa)
+
+    # 2. Flying grenades smooth tip interpolation (matched by entity_id)
+    b_fly_by_eid: dict[int, dict[str, Any]] = {}
+    for gb in frame_b.get("flying_grenades", []):
+        if isinstance(gb, dict) and "entity_id" in gb:
+            b_fly_by_eid[int(gb["entity_id"])] = gb
+
+    interp_flying: list[dict[str, Any]] = []
+    for ga in frame_a.get("flying_grenades", []):
+        if not isinstance(ga, dict):
+            continue
+        eid = int(ga.get("entity_id", -1))
+        gb = b_fly_by_eid.get(eid)
+        if gb is not None:
+            gx_a, gy_a, gz_a = float(ga.get("x", 0.0)), float(ga.get("y", 0.0)), float(ga.get("z", 0.0))
+            gx_b, gy_b, gz_b = float(gb.get("x", 0.0)), float(gb.get("y", 0.0)), float(gb.get("z", 0.0))
+            if math.hypot(gx_b - gx_a, gy_b - gy_a) <= 500.0:
+                ix = gx_a + (gx_b - gx_a) * t
+                iy = gy_a + (gy_b - gy_a) * t
+                iz = gz_a + (gz_b - gz_a) * t
+                g_copy = dict(ga)
+                g_copy["x"] = ix
+                g_copy["y"] = iy
+                g_copy["z"] = iz
+                trail = list(ga.get("trail", []))
+                trail.append((ix, iy))
+                g_copy["trail"] = trail
+                interp_flying.append(g_copy)
+                continue
+        interp_flying.append(ga)
+
+    # 3. Smooth timer & utility countdown interpolation
+    time_a = float(frame_a.get("time_remaining_sec", 0.0))
+    time_b = float(frame_b.get("time_remaining_sec", time_a))
+    interp_time = time_a + (time_b - time_a) * t if abs(time_b - time_a) <= 2.5 else time_a
+
+    bomb_a = float(frame_a.get("bomb_time_left", 0.0))
+    bomb_b = float(frame_b.get("bomb_time_left", bomb_a))
+    interp_bomb = bomb_a + (bomb_b - bomb_a) * t if abs(bomb_b - bomb_a) <= 2.5 else bomb_a
+
+    def_a = float(frame_a.get("bomb_defuse_progress", 0.0))
+    def_b = float(frame_b.get("bomb_defuse_progress", def_a))
+    interp_def = def_a + (def_b - def_a) * t if def_b >= def_a else def_a
+
+    b_utils_by_id: dict[str, dict[str, Any]] = {}
+    for ub in frame_b.get("active_utilities", []):
+        if isinstance(ub, dict) and "id" in ub:
+            b_utils_by_id[str(ub["id"])] = ub
+
+    interp_utils: list[dict[str, Any]] = []
+    for ua in frame_a.get("active_utilities", []):
+        if not isinstance(ua, dict):
+            continue
+        ub = b_utils_by_id.get(str(ua.get("id", "")))
+        if ub is not None:
+            ta = float(ua.get("time_left_sec", 0.0))
+            tb = float(ub.get("time_left_sec", ta))
+            u_copy = dict(ua)
+            rem = max(0.0, ta + (tb - ta) * t)
+            u_copy["time_left_sec"] = rem
+            u_copy["remaining_sec"] = rem
+            interp_utils.append(u_copy)
+        else:
+            interp_utils.append(ua)
+
+    out = dict(frame_a)
+    out["players"] = interp_players
+    out["flying_grenades"] = interp_flying
+    out["active_utilities"] = interp_utils
+    out["utilities"] = interp_utils
+    out["time_remaining_sec"] = interp_time
+    out["bomb_time_left"] = interp_bomb
+    out["bomb_defuse_progress"] = interp_def
+    return out
+
+
+# ====================================================================
+# 2. TEAMMATE DECOUPLING LAYER (SafeModuleBridge)
 # ====================================================================
 
 class SafeModuleBridge:
@@ -118,7 +283,6 @@ class SafeModuleBridge:
         self._probe_teammate_modules()
 
     def _safe_import(self, module_name: str, expected_symbols: tuple[str, ...]) -> bool:
-        """Import a teammate module inside a fault-tolerant boundary."""
         try:
             mod = importlib.import_module(module_name)
         except Exception:
@@ -135,7 +299,6 @@ class SafeModuleBridge:
         return found_any
 
     def _probe_teammate_modules(self) -> None:
-        """Probe all 5 teammate modules from ZOULLES and BERO."""
         self._safe_import(
             "core.ds_library",
             ("quick_sort", "binary_search_tick", "AVLTree", "Trie", "MinHeap"),
@@ -166,11 +329,9 @@ class SafeModuleBridge:
         )
 
     def get_symbol(self, name: str) -> Any:
-        """Retrieve an imported teammate symbol or None if unavailable."""
         return self._symbols.get(name)
 
     def module_status(self) -> dict[str, bool]:
-        """Return live vs fallback availability matrix across all 6 subsystem groups."""
         return {
             "LEAD Core (MapCanvas + Graph + AI Coach)": True,
             "ZOULLES core.ds_library": self._modules.get("core.ds_library") is not None,
@@ -181,7 +342,6 @@ class SafeModuleBridge:
         }
 
     def binary_search_tick(self, sorted_ticks: list[int], target_tick: int) -> int:
-        """Locate closest frame index for target_tick via ZOULLES or iterative binary search."""
         if not sorted_ticks:
             return 0
         ext_fn = self.get_symbol("binary_search_tick")
@@ -192,9 +352,7 @@ class SafeModuleBridge:
                     return idx
             except Exception:
                 pass
-
-        lo = 0
-        hi = len(sorted_ticks) - 1
+        lo, hi = 0, len(sorted_ticks) - 1
         if target_tick <= sorted_ticks[0]:
             return 0
         if target_tick >= sorted_ticks[hi]:
@@ -208,9 +366,7 @@ class SafeModuleBridge:
                 lo = mid + 1
             else:
                 hi = mid - 1
-        if abs(sorted_ticks[lo] - target_tick) < abs(sorted_ticks[hi] - target_tick):
-            return lo
-        return hi
+        return lo if abs(sorted_ticks[lo] - target_tick) < abs(sorted_ticks[hi] - target_tick) else hi
 
     def quick_sort(
         self,
@@ -219,7 +375,6 @@ class SafeModuleBridge:
         reverse: bool = False,
         key_name: str | None = None,
     ) -> list[Any]:
-        """Sort list via ZOULLES core.ds_library.quick_sort or explicit inline insertion sort."""
         if len(items) <= 1:
             return list(items)
         ext_fn = self.get_symbol("quick_sort")
@@ -230,16 +385,12 @@ class SafeModuleBridge:
                     if isinstance(res, list) and len(res) == len(items):
                         return res
                 else:
-                    wrapped = [
-                        {"_k": key(x) if key is not None else x, "_v": x}
-                        for x in items
-                    ]
+                    wrapped = [{"_k": key(x) if key is not None else x, "_v": x} for x in items]
                     sorted_wrapped = ext_fn(wrapped, key_name="_k", descending=reverse)
                     if isinstance(sorted_wrapped, list) and len(sorted_wrapped) == len(items):
                         return [entry["_v"] for entry in sorted_wrapped]
             except Exception:
                 pass
-
         result = list(items)
         for i in range(1, len(result)):
             current = result[i]
@@ -247,8 +398,7 @@ class SafeModuleBridge:
             j = i - 1
             while j >= 0:
                 prev_k = key(result[j]) if key is not None else result[j]
-                should_move = (prev_k < curr_k) if reverse else (prev_k > curr_k)
-                if not should_move:
+                if not ((prev_k < curr_k) if reverse else (prev_k > curr_k)):
                     break
                 result[j + 1] = result[j]
                 j -= 1
@@ -263,7 +413,6 @@ class SafeModuleBridge:
         sorted_ticks: list[int] | None = None,
         round_start_tick: int = 0,
     ) -> dict[str, Any]:
-        """Compute 128x128 heatmap via ZOULLES PersonalHeatmapEngine or built-in fallback."""
         mode_norm = mode.strip().upper()
         if mode_norm == "CLEAR":
             return {
@@ -275,11 +424,10 @@ class SafeModuleBridge:
                 "utility_lineups": [],
                 "sample_count": 0,
             }
-
         engine_cls = self.get_symbol("PersonalHeatmapEngine")
         if engine_cls is not None:
             try:
-                map_cfg: dict[str, Any] | None = None
+                map_cfg = None
                 if camera is not None:
                     map_cfg = {
                         "pos_x": float(getattr(camera, "pos_x", -3230.0)),
@@ -289,115 +437,44 @@ class SafeModuleBridge:
                     }
                 engine = engine_cls(map_config=map_cfg)
                 if hasattr(engine, "generate_matrix"):
-                    result = engine.generate_matrix(
+                    res = engine.generate_matrix(
                         player_samples,
                         mode_norm,
                         sorted_ticks=sorted_ticks,
                         round_start_tick=round_start_tick,
                     )
-                    if isinstance(result, dict) and "mode" in result:
-                        return result
+                    if isinstance(res, dict) and "mode" in res:
+                        return res
             except Exception:
                 pass
-
-        return self.compute_heatmap_fallback(player_samples, mode_norm, camera)
-
-    @staticmethod
-    def compute_heatmap_fallback(
-        player_samples: list[dict[str, Any]],
-        mode: str,
-        camera: Any,
-    ) -> dict[str, Any]:
-        """Generate a smooth 128x128 normalized float heatmap grid matching ZOULLES schema."""
-        mode_norm = mode.strip().upper()
-        grid: list[list[float]] = [[0.0] * 128 for _ in range(128)]
-        kill_grid: list[list[float]] | None = [[0.0] * 128 for _ in range(128)] if mode_norm == "COMBAT" else None
-        death_grid: list[list[float]] | None = [[0.0] * 128 for _ in range(128)] if mode_norm == "COMBAT" else None
-        sample_count = 0
-
-        def _splat(target: list[list[float]], cx: int, cy: int, weight: float) -> None:
-            for dy in range(-4, 5):
-                gy = cy + dy
-                if 0 <= gy < 128:
-                    row = target[gy]
-                    for dx in range(-4, 5):
-                        gx = cx + dx
-                        if 0 <= gx < 128:
-                            row[gx] += weight * math.exp(-(dx * dx + dy * dy) / 11.0)
-
-        for sample in player_samples:
-            if not isinstance(sample, dict):
-                continue
-            s_side = str(sample.get("side", "")).upper()
-            if mode_norm == "T_PRESENCE" and s_side != "T":
-                continue
-            if mode_norm == "CT_PRESENCE" and s_side != "CT":
-                continue
-            if "px" in sample and "py" in sample:
-                px, py = float(sample["px"]), float(sample["py"])
-            elif camera is not None and hasattr(camera, "world_to_radar"):
-                px, py = camera.world_to_radar(float(sample.get("x", 0.0)), float(sample.get("y", 0.0)))
-            else:
-                px = (float(sample.get("x", 0.0)) + 3230.0) / 5.0
-                py = (1713.0 - float(sample.get("y", 0.0))) / 5.0
-            gx, gy = int(px) // 8, int(py) // 8
-            if not (0 <= gx < 128 and 0 <= gy < 128):
-                continue
-            sample_count += 1
-            if mode_norm == "COMBAT" and kill_grid is not None and death_grid is not None:
-                if sample.get("is_kill") or sample.get("event") == "kill":
-                    _splat(kill_grid, gx, gy, 1.5)
-                elif sample.get("is_death") or sample.get("event") == "death":
-                    _splat(death_grid, gx, gy, 1.5)
-            else:
-                _splat(grid, gx, gy, 1.0)
-
-        for mat in (grid, kill_grid, death_grid):
-            if mat is None:
-                continue
-            peak = max((val for row in mat for val in row), default=0.0)
-            if peak > 0.0:
-                inv = 1.0 / peak
-                for row in mat:
-                    for col_idx in range(128):
-                        row[col_idx] *= inv
-
         return {
             "mode": mode_norm,
-            "grid": grid,
-            "kill_grid": kill_grid,
-            "death_grid": death_grid,
-            "top_3_zones": [{"zone": mode_norm, "samples": sample_count}],
+            "grid": [[0.0] * 128 for _ in range(128)],
+            "kill_grid": None,
+            "death_grid": None,
+            "top_3_zones": [],
             "utility_lineups": [],
-            "sample_count": sample_count,
+            "sample_count": 0,
         }
 
 
 # ====================================================================
-# 2. BUILT-IN MIRAGE SANDBOX GENERATOR (EXPLICIT OFFLINE SIMULATION)
+# 3. BUILT-IN MIRAGE SANDBOX GENERATOR (OFFLINE DEMO)
 # ====================================================================
 
-def _lerp_waypoints(
-    waypoints: list[tuple[int, float, float, float]],
-    frame_idx: int,
-) -> tuple[float, float, float]:
-    """Piecewise-linear interpolation of (x, y, yaw) across keyframed Mirage waypoints."""
+def _lerp_waypoints(waypoints: list[tuple[int, float, float, float]], frame_idx: int) -> tuple[float, float, float]:
     if frame_idx <= waypoints[0][0]:
         return (waypoints[0][1], waypoints[0][2], waypoints[0][3])
     if frame_idx >= waypoints[-1][0]:
         return (waypoints[-1][1], waypoints[-1][2], waypoints[-1][3])
-
     for i in range(len(waypoints) - 1):
         f0, x0, y0, yaw0 = waypoints[i]
         f1, x1, y1, yaw1 = waypoints[i + 1]
         if f0 <= frame_idx <= f1:
             span = float(f1 - f0) if f1 != f0 else 1.0
             t = (frame_idx - f0) / span
-            x = x0 + (x1 - x0) * t
-            y = y0 + (y1 - y0) * t
             diff = ((yaw1 - yaw0 + 180.0) % 360.0) - 180.0
-            yaw = (yaw0 + diff * t) % 360.0
-            return (x, y, yaw)
+            return (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, (yaw0 + diff * t) % 360.0)
     return (waypoints[-1][1], waypoints[-1][2], waypoints[-1][3])
 
 
@@ -498,8 +575,7 @@ def generate_mock_mirage_match(override_map: str = "de_mirage") -> dict[str, Any
             "kills": 14, "deaths": 8, "assists": 3, "adr": 82.9, "hs_pct": 21.4, "util_dmg": 35,
             "die_frame": 75,
             "waypoints": [
-                (0, -1310.0, -960.0, 12.0), (75, -1310.0, -960.0, 15.0),
-                (239, -1310.0, -960.0, 15.0),
+                (0, -1310.0, -960.0, 12.0), (75, -1310.0, -960.0, 15.0), (239, -1310.0, -960.0, 15.0),
             ],
         },
         {
@@ -535,8 +611,6 @@ def generate_mock_mirage_match(override_map: str = "de_mirage") -> dict[str, Any
     frames: list[dict[str, Any]] = []
     sorted_ticks: list[int] = []
     player_samples_by_id: dict[str, list[dict[str, Any]]] = {p["steam_id"]: [] for p in roster_defs}
-
-    # Simulated flying grenade arcs: (start_f, end_f, eid, g_type, thrower, side, x0, y0, x1, y1)
     sim_grenades = [
         (20, 39, 9001, "smoke", "karrigan", "T", 450.0, -1260.0, -1310.0, -960.0),
         (48, 65, 9002, "molotov", "ropz", "T", 140.0, -2130.0, -580.0, -1910.0),
@@ -546,72 +620,49 @@ def generate_mock_mirage_match(override_map: str = "de_mirage") -> dict[str, Any
     for f_idx in range(total_frames):
         tick = base_tick + f_idx * tick_step
         sorted_ticks.append(tick)
-
         bomb_planted = f_idx >= 135
         bomb_state = "planted" if bomb_planted else "carried"
-        if not bomb_planted:
-            time_rem = max(20.0, 82.0 - f_idx * 0.35)
-            bomb_left = 0.0
-        else:
-            bomb_left = max(8.5, 40.0 - (f_idx - 135) * 0.30)
-            time_rem = bomb_left
+        bomb_left = max(8.5, 40.0 - (f_idx - 135) * 0.30) if bomb_planted else 0.0
+        time_rem = bomb_left if bomb_planted else max(20.0, 82.0 - f_idx * 0.35)
 
         players_frame: list[dict[str, Any]] = []
         pos_lookup: dict[str, tuple[float, float]] = {}
-
         for p_def in roster_defs:
             sid = p_def["steam_id"]
             die_f = p_def["die_frame"]
             is_alive = die_f is None or f_idx < die_f
             x, y, yaw = _lerp_waypoints(p_def["waypoints"], f_idx)
             pos_lookup[sid] = (x, y)
-
-            hp = 0 if not is_alive else (73 if (sid == "76561198000000004" and f_idx >= 88) else 100)
-            flash_left = max(0.0, 2.5 - (f_idx - 94) * 0.12) if (sid == "76561198000000006" and 94 <= f_idx <= 114) else 0.0
-            friendly_flashes = 1 if (sid == "76561198000000002" and f_idx >= 96) else 0
             node_id = graph.resolve_world_to_node(x, y) if graph.nodes else "MID"
-
             players_frame.append(
                 {
-                    "steam_id": sid,
-                    "name": p_def["name"],
-                    "side": p_def["side"],
-                    "x": round(x, 1),
-                    "y": round(y, 1),
-                    "z": -160.0,
-                    "yaw": round(yaw, 1),
+                    "steam_id": sid, "name": p_def["name"], "side": p_def["side"],
+                    "x": round(x, 1), "y": round(y, 1), "z": -160.0, "yaw": round(yaw, 1),
                     "velocity": 195.0 if is_alive else 0.0,
-                    "hp": hp,
-                    "armor": 96 if is_alive else 0,
+                    "hp": 0 if not is_alive else 100, "armor": 96 if is_alive else 0,
                     "has_helmet": p_def["side"] == "T",
                     "has_defuser": bool(p_def["has_defuser"]),
                     "has_c4": bool(p_def["has_c4"] and not bomb_planted),
-                    "money": int(p_def["money"]),
-                    "active_weapon": p_def["weapon"],
+                    "money": int(p_def["money"]), "active_weapon": p_def["weapon"],
                     "inventory": list(p_def["inv"]),
-                    "flash_duration_left": round(flash_left, 2),
+                    "flash_duration_left": round(max(0.0, 2.5 - (f_idx - 94) * 0.12), 2)
+                    if (sid == "76561198000000006" and 94 <= f_idx <= 114) else 0.0,
                     "is_alive": is_alive,
-                    "kills": int(p_def["kills"]),
-                    "deaths": int(p_def["deaths"]) + (0 if is_alive else 1),
-                    "assists": int(p_def["assists"]),
-                    "adr": float(p_def["adr"]),
+                    "kills": int(p_def["kills"]), "deaths": int(p_def["deaths"]) + (0 if is_alive else 1),
+                    "assists": int(p_def["assists"]), "adr": float(p_def["adr"]),
                     "hs_pct": float(p_def["hs_pct"]),
                     "enemy_blind_sec_total": 12.4 if sid == "76561198000000002" else 6.5,
-                    "friendly_flashes_total": friendly_flashes,
-                    "utility_dmg_total": int(p_def["util_dmg"]),
-                    "node_id": node_id,
+                    "friendly_flashes_total": 1 if (sid == "76561198000000002" and f_idx >= 96) else 0,
+                    "utility_dmg_total": int(p_def["util_dmg"]), "node_id": node_id,
                 }
             )
             if f_idx % 2 == 0 and is_alive:
-                px = (x + 3230.0) / 5.0
-                py = (1713.0 - y) / 5.0
                 player_samples_by_id[sid].append(
                     {
                         "x": round(x, 1), "y": round(y, 1),
-                        "px": round(px, 2), "py": round(py, 2),
-                        "tick": tick, "is_alive": True,
-                        "side": p_def["side"], "callout": node_id, "event": "presence",
-                        "throw_px": 0.0, "throw_py": 0.0, "round_time_sec": round(time_rem, 1),
+                        "px": round((x + 3230.0) / 5.0, 2), "py": round((1713.0 - y) / 5.0, 2),
+                        "tick": tick, "is_alive": True, "side": p_def["side"], "callout": node_id,
+                        "event": "presence", "throw_px": 0.0, "throw_py": 0.0, "round_time_sec": round(time_rem, 1),
                     }
                 )
 
@@ -621,15 +672,14 @@ def generate_mock_mirage_match(override_map: str = "de_mirage") -> dict[str, Any
                 trail: list[tuple[float, float]] = []
                 span = max(1, ef - sf)
                 for step_f in range(sf, f_idx + 1):
-                    t = (step_f - sf) / float(span)
-                    gx = x0 + (x1 - x0) * t
-                    gy = y0 + (y1 - y0) * t + math.sin(t * math.pi) * 65.0
+                    t_f = (step_f - sf) / float(span)
+                    gx = x0 + (x1 - x0) * t_f
+                    gy = y0 + (y1 - y0) * t_f + math.sin(t_f * math.pi) * 65.0
                     trail.append((round(gx, 1), round(gy, 1)))
                 flying_grenades.append(
                     {
-                        "entity_id": eid, "type": g_type,
-                        "x": trail[-1][0], "y": trail[-1][1], "z": -60.0,
-                        "thrower": thrower, "side": side, "trail": trail,
+                        "entity_id": eid, "type": g_type, "x": trail[-1][0], "y": trail[-1][1],
+                        "z": -60.0, "thrower": thrower, "side": side, "trail": trail,
                     }
                 )
 
@@ -637,25 +687,17 @@ def generate_mock_mirage_match(override_map: str = "de_mirage") -> dict[str, Any
         if 40 <= f_idx <= 170:
             active_utilities.append(
                 {
-                    "id": "util_smoke_window", "type": "smoke",
-                    "thrower_id": "76561198000000001", "x": -1310.0, "y": -960.0, "z": -80.0,
+                    "id": "util_smoke_window", "type": "smoke", "thrower_id": "76561198000000001",
+                    "x": -1310.0, "y": -960.0, "z": -80.0,
                     "time_left_sec": round(max(0.2, 18.0 - (f_idx - 40) * 0.13), 1), "state": "detonated",
                 }
             )
         if 66 <= f_idx <= 125:
             active_utilities.append(
                 {
-                    "id": "util_molly_triple", "type": "molotov",
-                    "thrower_id": "76561198000000002", "x": -580.0, "y": -1910.0, "z": -168.0,
+                    "id": "util_molly_triple", "type": "molotov", "thrower_id": "76561198000000002",
+                    "x": -580.0, "y": -1910.0, "z": -168.0,
                     "time_left_sec": round(max(0.2, 7.0 - (f_idx - 66) * 0.11), 1), "state": "detonated",
-                }
-            )
-        if 95 <= f_idx <= 100:
-            active_utilities.append(
-                {
-                    "id": "util_flash_a", "type": "flash",
-                    "thrower_id": "76561198000000002", "x": -820.0, "y": -1640.0, "z": -120.0,
-                    "time_left_sec": 0.4, "state": "detonated",
                 }
             )
 
@@ -669,35 +711,8 @@ def generate_mock_mirage_match(override_map: str = "de_mirage") -> dict[str, Any
                     "attacker_id": "76561198000000003", "attacker_name": "broky",
                     "victim_id": "76561198000000008" if f_idx >= 75 else None,
                     "victim_name": "w0nderful" if f_idx >= 75 else "",
-                    "x1": ax, "y1": ay, "x2": vx, "y2": vy,
-                    "weapon": "AWP", "headshot": True, "dmg": 442 if f_idx >= 75 else 0,
-                    "is_new_kill": f_idx == 75,
-                }
-            )
-        if 96 <= f_idx <= 101:
-            ax, ay = pos_lookup["76561198000000006"]
-            vx, vy = pos_lookup["76561198000000004"]
-            combat_events.append(
-                {
-                    "type": "player_death",
-                    "attacker_id": "76561198000000006", "attacker_name": "b1t",
-                    "victim_id": "76561198000000004", "victim_name": "rain",
-                    "x1": ax, "y1": ay, "x2": vx, "y2": vy,
-                    "weapon": "M4A1-S", "headshot": False, "dmg": 73,
-                    "is_new_kill": f_idx == 96,
-                }
-            )
-        if 115 <= f_idx <= 120:
-            ax, ay = pos_lookup["76561198000000009"]
-            vx, vy = pos_lookup["76561198000000005"]
-            combat_events.append(
-                {
-                    "type": "player_death",
-                    "attacker_id": "76561198000000009", "attacker_name": "jL",
-                    "victim_id": "76561198000000005", "victim_name": "frozen",
-                    "x1": ax, "y1": ay, "x2": vx, "y2": vy,
-                    "weapon": "M4A1-S", "headshot": True, "dmg": 100,
-                    "is_new_kill": f_idx == 115,
+                    "x1": ax, "y1": ay, "x2": vx, "y2": vy, "weapon": "AWP",
+                    "headshot": True, "dmg": 442 if f_idx >= 75 else 0, "is_new_kill": f_idx == 75,
                 }
             )
 
@@ -706,11 +721,9 @@ def generate_mock_mirage_match(override_map: str = "de_mirage") -> dict[str, Any
             "bomb_state": bomb_state, "bomb_time_left": round(bomb_left, 1),
             "bomb_defuse_active": f_idx >= 210, "bomb_defuse_progress": round(max(0.0, (f_idx - 210) / 30.0), 2),
             "bomb_defuser_name": "b1t" if f_idx >= 210 else "",
-            "t_score": 7, "ct_score": 8,
-            "players": players_frame,
+            "t_score": 7, "ct_score": 8, "players": players_frame,
             "active_utilities": active_utilities, "utilities": active_utilities,
-            "flying_grenades": flying_grenades,
-            "combat_events": combat_events,
+            "flying_grenades": flying_grenades, "combat_events": combat_events,
             "tracers": [c for c in combat_events if c["type"] == "weapon_fire"],
         }
         if bomb_planted:
@@ -719,27 +732,243 @@ def generate_mock_mirage_match(override_map: str = "de_mirage") -> dict[str, Any
         frames.append(frame_dict)
 
     return {
-        "schema_version": "1.0",
-        "map_name": override_map,
-        "source": "sandbox_simulation",
-        "tickrate": 64,
-        "sample_step": 4,
-        "frames": frames,
-        "sorted_ticks": sorted_ticks,
+        "schema_version": "1.0", "map_name": override_map, "source": "sandbox_simulation",
+        "tickrate": 64, "sample_step": 4, "frames": frames, "sorted_ticks": sorted_ticks,
         "round_snapshots": {16: 0},
-        "rounds_history": [
-            {"round_num": 16, "start_tick": base_tick, "winner": "T", "reason": "Offline Mirage Sandbox"}
-        ],
+        "rounds_history": [{"round_num": 16, "start_tick": base_tick, "winner": "T", "reason": "Offline Mirage Sandbox"}],
         "player_samples_by_id": player_samples_by_id,
     }
 
 
 # ====================================================================
-# 3. FLOATING FALLBACK TOAST BANNER
+# 4. MAP THUMBNAIL CARD & KEYBOARD SHORTCUTS REFERENCE MODAL
 # ====================================================================
 
+def _load_radar_thumbnail_pixmap(map_key: str, width: int, height: int) -> QPixmap:
+    """Create a cropped Valve radar preview thumbnail with a dark vignette overlay."""
+    pm = QPixmap(width, height)
+    pm.fill(QColor("#12151C"))
+    radar_path = _ROOT_DIR / "assets" / "maps" / f"{map_key}_radar.png"
+    painter = QPainter(pm)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+    if radar_path.is_file():
+        src = QPixmap(str(radar_path))
+        if not src.isNull():
+            # Auto-crop to the tight non-transparent playable map bounds so maps like Inferno/Nuke stay centered
+            probe = src.toImage().scaled(128, 128)
+            min_x, min_y, max_x, max_y = 128, 128, -1, -1
+            for py in range(128):
+                for px in range(128):
+                    if probe.pixelColor(px, py).alpha() > 24:
+                        if px < min_x:
+                            min_x = px
+                        if px > max_x:
+                            max_x = px
+                        if py < min_y:
+                            min_y = py
+                        if py > max_y:
+                            max_y = py
+            if max_x > min_x and max_y > min_y:
+                sx = src.width() / 128.0
+                sy = src.height() / 128.0
+                cx0 = max(0, int(min_x * sx) - 18)
+                cy0 = max(0, int(min_y * sy) - 18)
+                cx1 = min(src.width(), int((max_x + 1) * sx) + 18)
+                cy1 = min(src.height(), int((max_y + 1) * sy) + 18)
+                crop = QRect(cx0, cy0, max(64, cx1 - cx0), max(64, cy1 - cy0))
+            else:
+                crop = QRect(120, 120, 784, 784)
+            scaled = src.copy(crop).scaled(
+                width,
+                height,
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            ox = (scaled.width() - width) // 2
+            oy = (scaled.height() - height) // 2
+            painter.drawPixmap(0, 0, scaled, ox, oy, width, height)
+
+    # Refined dark vertical vignette for crisp text readability
+    grad = QLinearGradient(0.0, 0.0, 0.0, float(height))
+    grad.setColorAt(0.0, QColor(11, 13, 17, 50))
+    grad.setColorAt(0.55, QColor(11, 13, 17, 115))
+    grad.setColorAt(1.0, QColor(11, 13, 17, 235))
+    painter.fillRect(0, 0, width, height, QBrush(grad))
+    painter.end()
+    return pm
+
+
+class _MapThumbnailCard(QPushButton):
+    """Minimal clickable radar thumbnail card for the Main Menu map grid."""
+
+    def __init__(self, map_key: str, display_name: str, on_click: Callable[[str], None], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.map_key = map_key
+        self.display_name = display_name
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(106)
+        self.setMinimumWidth(145)
+        self._thumb = _load_radar_thumbnail_pixmap(map_key, 260, 120)
+        self._hovered = False
+        self.clicked.connect(lambda: on_click(self.map_key))
+
+    def enterEvent(self, event: Any) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: Any) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event: Any) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = self.rect().adjusted(1, 1, -1, -1)
+
+        from PySide6.QtGui import QPainterPath
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(rect), 7.0, 7.0)
+        painter.setClipPath(clip)
+
+        scaled = self._thumb.scaled(
+            rect.width(),
+            rect.height(),
+            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        painter.drawPixmap(rect.topLeft(), scaled)
+        if self._hovered:
+            painter.fillRect(rect, QColor(76, 139, 245, 24))
+
+        painter.setClipping(False)
+        painter.setPen(QPen(QColor("#4C8BF5") if self._hovered else QColor("#242A36"), 1.2 if self._hovered else 1.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(QRectF(rect), 7.0, 7.0)
+
+        painter.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
+        painter.setPen(QColor("#EDF0F5"))
+        painter.drawText(rect.adjusted(10, 0, -10, -22), Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft, self.display_name)
+
+        painter.setFont(QFont("Consolas", 8))
+        painter.setPen(QColor("#949EAE"))
+        painter.drawText(rect.adjusted(10, 0, -10, -8), Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft, self.map_key)
+        painter.end()
+
+
+class _ShortcutsReferenceDialog(QDialog):
+    """Minimal modal listing all standard desktop keyboard shortcuts."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Keyboard Shortcuts")
+        self.setFixedSize(640, 520)
+        self.setStyleSheet(
+            "QDialog { background-color: #12151C; color: #EDF0F5; border: 1px solid #242A36; }"
+            "QLabel { background: transparent; border: none; }"
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
+
+        hdr = QLabel("Keyboard Shortcuts Reference")
+        hdr.setFont(QFont("Segoe UI", 13, QFont.Weight.DemiBold))
+        layout.addWidget(hdr)
+
+        grid = QGridLayout()
+        grid.setSpacing(14)
+
+        sections = [
+            (
+                "Global & Camera",
+                [
+                    ("Ctrl + O", "Open .dem Replay"),
+                    ("Ctrl + W", "Close Demo / Return to Menu"),
+                    ("F11", "Toggle Fullscreen"),
+                    ("Esc", "Deselect / Cancel / Select Tool"),
+                    ("F1 / ?", "Shortcuts Reference"),
+                    ("Wheel / + / -", "Zoom In / Out"),
+                    ("0 / R", "Reset Camera View"),
+                    ("Mid / Right Drag", "Pan Map (Space+Drag in Board)"),
+                ],
+            ),
+            (
+                "Replay Controls",
+                [
+                    ("Space", "Play / Pause (60 FPS)"),
+                    ("Left / Right", "Step 1 Frame"),
+                    ("Shift + Left/Right", "Jump 5 Seconds"),
+                    ("[ / ]", "Decrease / Increase Speed"),
+                    ("Tab", "Scoreboard Overlay"),
+                    ("F", "Switch Floor (Nuke / Vertigo)"),
+                    ("A / G / H / S", "AI Coach / Graph / Heatmap / Sound"),
+                ],
+            ),
+            (
+                "Tactic Board Editing",
+                [
+                    ("Ctrl + Z", "Undo (ActionStack)"),
+                    ("Ctrl + Y / Shift+Z", "Redo"),
+                    ("Del / Backspace", "Delete Selected Object"),
+                    ("Ctrl + D", "Duplicate Selected Object"),
+                    ("Ctrl + S", "Export ShareCode"),
+                ],
+            ),
+            (
+                "Tactic Board Tools",
+                [
+                    ("V / 1", "Select & Move"),
+                    ("P / 2", "Freehand Pen"),
+                    ("A / 3", "Directional Arrow"),
+                    ("L / 4", "Straight / Sightline"),
+                    ("5 / 6 / 7 / 8", "Smoke / Molotov / Flash / HE"),
+                    ("9", "Place C4 Bomb"),
+                    ("T / C", "Spawn T / CT Player"),
+                    ("X / E", "Text Note / Eraser"),
+                ],
+            ),
+        ]
+
+        for idx, (sec_title, rows) in enumerate(sections):
+            card = QFrame(self)
+            card.setStyleSheet("QFrame { background-color: #181C25; border: 1px solid #242A36; border-radius: 7px; }")
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(12, 10, 12, 10)
+            cl.setSpacing(5)
+            st = QLabel(sec_title)
+            st.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
+            st.setStyleSheet("color: #4C8BF5;")
+            cl.addWidget(st)
+            for key_txt, desc_txt in rows:
+                rl = QHBoxLayout()
+                kl = QLabel(key_txt)
+                kl.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
+                kl.setStyleSheet("color: #EDF0F5;")
+                dl = QLabel(desc_txt)
+                dl.setFont(QFont("Segoe UI", 8))
+                dl.setStyleSheet("color: #949EAE;")
+                rl.addWidget(kl)
+                rl.addStretch(1)
+                rl.addWidget(dl)
+                cl.addLayout(rl)
+            cl.addStretch(1)
+            grid.addWidget(card, idx // 2, idx % 2)
+
+        layout.addLayout(grid, stretch=1)
+        close_btn = QPushButton("Close")
+        close_btn.setFixedWidth(90)
+        close_btn.clicked.connect(self.accept)
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+
+
 class _FloatingToastBanner(QFrame):
-    """Non-blocking dark glass toast banner used only if BERO ToastManager is absent."""
+    """Minimal fallback toast banner used only when BERO ToastManager is unavailable."""
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -760,181 +989,259 @@ class _FloatingToastBanner(QFrame):
 
     def show_toast(self, level: str, message: str) -> None:
         lvl = level.strip().upper()
-        accent = {"INFO": "#00E5FF", "WARNING": "#FFB300", "ERROR": "#FF1744"}.get(lvl, "#00E5FF")
-        self._level_lbl.setText(f"[{lvl}]")
+        accent = {"INFO": "#4C8BF5", "WARNING": "#D49B38", "ERROR": "#D94B4B"}.get(lvl, "#4C8BF5")
+        self._level_lbl.setText(lvl)
         self._level_lbl.setStyleSheet(f"color: {accent}; border: none; background: transparent;")
         self._msg_lbl.setText(message)
-        self._msg_lbl.setStyleSheet("color: #E6EDF3; border: none; background: transparent;")
+        self._msg_lbl.setStyleSheet("color: #EDF0F5; border: none; background: transparent;")
         self.setStyleSheet(
-            f"QFrame {{ background-color: rgba(22, 27, 34, 240); border: 1px solid {accent}; border-radius: 8px; }}"
+            f"QFrame {{ background-color: rgba(24, 28, 37, 245); border: 1px solid #242A36; border-left: 3px solid {accent}; border-radius: 6px; }}"
         )
         self.adjustSize()
         self._reposition()
         self.raise_()
         self.show()
-        self._hide_timer.start(3500)
+        self._hide_timer.start(3200)
 
     def _reposition(self) -> None:
         parent = self.parentWidget()
         if parent is None:
             return
-        self.move(max(16, parent.width() - self.width() - 22), max(16, parent.height() - self.height() - 80))
+        self.move(max(16, parent.width() - self.width() - 20), max(16, parent.height() - self.height() - 78))
 
 
 # ====================================================================
-# 4. SCREEN 2: INTERACTIVE TACTIC BOARD WORKSPACE
+# 5. SCREEN 2: FULL-FEATURED INTERACTIVE TACTIC BOARD
 # ====================================================================
+
+def _point_to_segment_dist(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
+    """Euclidean distance from point (px, py) to segment (x1, y1)-(x2, y2)."""
+    dx, dy = x2 - x1, y2 - y1
+    len_sq = dx * dx + dy * dy
+    if len_sq <= 1e-6:
+        return math.hypot(px - x1, py - y1)
+    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / len_sq))
+    return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
 
 class InteractiveTacticBoardWidget(QWidget):
-    """Fully interactive Tactic Board backed by BERO PhasedTacticEngine (ActionStack + TaskQueue)."""
+    """Full-featured interactive Tactic Board with Unified Editable Object Model.
 
-    def __init__(self, bridge: SafeModuleBridge, on_back_to_menu: Callable[[], None], parent: QWidget | None = None) -> None:
+    Uses BERO's ActionStack for universal Undo/Redo across every object type
+    (players, pen strokes, arrows, sightlines, utilities, C4, text callouts),
+    TaskQueue/PhasedTacticEngine for phased animation, and STRAT-V1 ShareCodes.
+    """
+
+    def __init__(
+        self,
+        bridge: SafeModuleBridge,
+        on_back_to_menu: Callable[[], None],
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self.bridge = bridge
         self._on_back_to_menu = on_back_to_menu
         self.bus = EventBus.instance()
 
-        self.active_tool: str = "DRAG"  # DRAG | ARROW | SMOKE | MOLOTOV | FLASH | HE
-        self.active_side: str = "T"
-        self._dragging_token_id: str | None = None
-        self._drag_origin_world: tuple[float, float] | None = None
-        self._draft_arrow_start: tuple[float, float] | None = None
-        self._draft_arrow_end: tuple[float, float] | None = None
-        self._draft_util_origin: tuple[float, float] | None = None
+        self.active_tool: str = "SELECT"
+        self.active_color: str = "#D49B38"
+        self.stroke_width: float = 2.8
+        self.dashed_lines: bool = False
+        self.selected_id: str | None = None
 
+        # Unified per-phase editable board state: phase_id -> {"name": str, "objects": list[dict]}
+        self.phases: list[dict[str, Any]] = []
+        self.active_phase_idx: int = 0
+        self._id_seq: int = 0
+
+        # Drag / draft tracking
+        self._drag_obj_id: str | None = None
+        self._drag_last_world: tuple[float, float] | None = None
+        self._drag_pre_snapshot: list[dict[str, Any]] | None = None
+        self._drag_changed: bool = False
+        self._draft_object: dict[str, Any] | None = None
+        self._erasing_active: bool = False
+        self._erase_pre_snapshot: list[dict[str, Any]] | None = None
+        self._erase_changed: bool = False
+
+        # BERO ActionStack for full Undo/Redo + PhasedTacticEngine for TaskQueue playback & ShareCodes
+        stack_cls = bridge.get_symbol("ActionStack")
+        self.undo_stack: Any = stack_cls(max_size=100) if stack_cls else None
+        self.redo_stack: Any = stack_cls(max_size=100) if stack_cls else None
         engine_cls = bridge.get_symbol("TacticBoardEngine") or bridge.get_symbol("PhasedTacticEngine")
         self.engine: Any = engine_cls(map_name="de_mirage", tactic_name="StratLab Tactic", parent=self) if engine_cls else None
 
         self._build_ui()
         self.load_map("de_mirage")
 
+    def _next_id(self, prefix: str) -> str:
+        self._id_seq += 1
+        return f"{prefix}_{self._id_seq}"
+
+    def _active_phase(self) -> dict[str, Any]:
+        if not self.phases:
+            self.phases = [{"phase_id": 1, "name": "Phase 1: Default", "objects": []}]
+            self.active_phase_idx = 0
+        self.active_phase_idx = max(0, min(len(self.phases) - 1, self.active_phase_idx))
+        return self.phases[self.active_phase_idx]
+
+    def active_objects(self) -> list[dict[str, Any]]:
+        """Return the mutable list of unified editable objects in the active phase."""
+        return self._active_phase()["objects"]
+
+    def _push_undo_snapshot(self, before_objects: list[dict[str, Any]]) -> None:
+        """Push reversible before/after state pair onto BERO ActionStack."""
+        after_objects = copy.deepcopy(self.active_objects())
+        record = {
+            "phase_idx": self.active_phase_idx,
+            "before": copy.deepcopy(before_objects),
+            "after": after_objects,
+        }
+        if self.undo_stack is not None:
+            self.undo_stack.push(record)
+        if self.redo_stack is not None:
+            self.redo_stack.clear()
+
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # Top Tactic Board Bar
+        # 1. Top Compact Command & Drawing Property Bar
         top_bar = QFrame(self)
         top_bar.setObjectName("TopBar")
-        top_bar.setFixedHeight(50)
+        top_bar.setFixedHeight(48)
         tb = QHBoxLayout(top_bar)
-        tb.setContentsMargins(12, 6, 12, 6)
-        tb.setSpacing(8)
+        tb.setContentsMargins(10, 6, 10, 6)
+        tb.setSpacing(6)
 
-        self.btn_back = QPushButton("Back to Main Menu")
-        self.btn_back.setObjectName("DangerBtn")
+        self.btn_back = QPushButton("Menu")
+        self.btn_back.setIcon(make_vector_icon("home", size=16))
+        self.btn_back.setToolTip("Return to Main Menu (Ctrl+W)")
         self.btn_back.clicked.connect(self._handle_back)
         tb.addWidget(self.btn_back)
 
-        title = QLabel("INTERACTIVE TACTIC BOARD")
-        title.setFont(QFont("Consolas", 11, QFont.Weight.Bold))
-        title.setStyleSheet("color: #FFB300; border: none; background: transparent; padding: 0 8px;")
-        tb.addWidget(title)
-
         self.combo_map = QComboBox()
         for map_key, display in _COMPETITIVE_MAPS:
-            self.combo_map.addItem(f"{display} ({map_key})", map_key)
+            self.combo_map.addItem(display, map_key)
+        self.combo_map.setToolTip("Switch Tactical Map")
         self.combo_map.currentIndexChanged.connect(self._on_map_combo_changed)
         tb.addWidget(self.combo_map)
 
-        self.btn_undo = QPushButton("Undo")
-        self.btn_redo = QPushButton("Redo")
-        self.btn_clear = QPushButton("Clear Board")
-        self.btn_export = QPushButton("Export ShareCode")
-        self.btn_import = QPushButton("Import ShareCode")
+        tb.addWidget(self._make_vsep())
 
-        self.btn_undo.clicked.connect(self.undo_action)
-        self.btn_redo.clicked.connect(self.redo_action)
-        self.btn_clear.clicked.connect(self.clear_board)
-        self.btn_export.clicked.connect(self._export_share_code_dialog)
-        self.btn_import.clicked.connect(self._import_share_code_dialog)
+        # Color Swatches
+        self._swatch_buttons: dict[str, QToolButton] = {}
+        for hex_col, cname in _TACTIC_SWATCHES:
+            sw = QToolButton()
+            sw.setCheckable(True)
+            sw.setFixedSize(22, 22)
+            sw.setToolTip(f"Stroke Color: {cname}")
+            sw.setStyleSheet(
+                f"QToolButton {{ background-color: {hex_col}; border: 2px solid #242A36; border-radius: 11px; }}"
+                f"QToolButton:checked {{ border: 2px solid #EDF0F5; }}"
+            )
+            sw.clicked.connect(lambda _c=False, hc=hex_col: self.set_active_color(hc))
+            self._swatch_buttons[hex_col] = sw
+            tb.addWidget(sw)
+        self._swatch_buttons[self.active_color].setChecked(True)
 
-        for btn in (self.btn_undo, self.btn_redo, self.btn_clear, self.btn_export, self.btn_import):
-            tb.addWidget(btn)
+        self.combo_stroke = QComboBox()
+        for s_label, s_val in _STROKE_WIDTHS:
+            self.combo_stroke.addItem(s_label, s_val)
+        self.combo_stroke.setCurrentIndex(1)
+        self.combo_stroke.setToolTip("Stroke Thickness")
+        self.combo_stroke.currentIndexChanged.connect(self._on_stroke_changed)
+        tb.addWidget(self.combo_stroke)
+
+        self.btn_dashed = QPushButton("Dashed")
+        self.btn_dashed.setCheckable(True)
+        self.btn_dashed.setToolTip("Toggle Solid / Dashed Arrows & Lines")
+        self.btn_dashed.clicked.connect(self._on_dashed_toggled)
+        tb.addWidget(self.btn_dashed)
+
+        tb.addWidget(self._make_vsep())
+
+        self.btn_undo = self._make_icon_btn("undo", "Undo (Ctrl+Z)", self.undo_action)
+        self.btn_redo = self._make_icon_btn("redo", "Redo (Ctrl+Y)", self.redo_action)
+        self.btn_delete_sel = self._make_icon_btn("trash", "Delete Selected (Del)", self.delete_selected)
+        self.btn_clear = self._make_icon_btn("clear", "Reset Board", self.clear_board)
+        self.btn_export = self._make_icon_btn("save", "Export ShareCode (Ctrl+S)", self.export_share_code_dialog)
+        self.btn_import = QPushButton("Import")
+        self.btn_import.setToolTip("Import STRAT-V1 ShareCode")
+        self.btn_import.clicked.connect(self.import_share_code_dialog)
+
+        for w in (self.btn_undo, self.btn_redo, self.btn_delete_sel, self.btn_clear, self.btn_export, self.btn_import):
+            tb.addWidget(w)
+
         tb.addStretch(1)
+
+        # Compact Phase Controls right in top bar
+        self.combo_phase = QComboBox()
+        self.combo_phase.setMinimumWidth(135)
+        self.combo_phase.currentIndexChanged.connect(self._on_phase_combo_changed)
+        self.btn_add_phase = self._make_icon_btn("plus", "Add Tactic Phase", self.add_phase)
+        self.btn_play_tactic = QPushButton("Play")
+        self.btn_play_tactic.setIcon(make_vector_icon("play", size=15))
+        self.btn_play_tactic.setToolTip("Animate Phased Tactic (TaskQueue)")
+        self.btn_play_tactic.clicked.connect(self.toggle_tactic_playback)
+        tb.addWidget(self.combo_phase)
+        tb.addWidget(self.btn_add_phase)
+        tb.addWidget(self.btn_play_tactic)
         outer.addWidget(top_bar)
 
-        # Body: Left Tool Palette + Center Tactic MapCanvas
+        # 2. Body: Left Slim Vertical Icon Tool Dock + Maximum-Space MapCanvas
         body = QWidget(self)
         bl = QHBoxLayout(body)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(0)
 
-        palette = QFrame(body)
-        palette.setFixedWidth(235)
-        palette.setStyleSheet("QFrame { background-color: #161B22; border-right: 1px solid #21262D; }")
-        pl = QVBoxLayout(palette)
-        pl.setContentsMargins(12, 12, 12, 12)
-        pl.setSpacing(8)
+        dock = QFrame(body)
+        dock.setFixedWidth(56)
+        dock.setStyleSheet("QFrame { background-color: #12151C; border-right: 1px solid #242A36; }")
+        dl = QVBoxLayout(dock)
+        dl.setContentsMargins(7, 10, 7, 10)
+        dl.setSpacing(5)
 
-        lbl_tools = QLabel("TACTICAL TOOLS")
-        lbl_tools.setFont(QFont("Consolas", 9, QFont.Weight.Bold))
-        lbl_tools.setStyleSheet("color: #8B949E; border: none;")
-        pl.addWidget(lbl_tools)
-
-        self.tool_buttons: dict[str, QPushButton] = {}
-        for tool_key, label in (
-            ("DRAG", "Select / Drag Player"),
-            ("ARROW", "Draw Route Arrow"),
-            ("SMOKE", "Place Smoke"),
-            ("MOLOTOV", "Place Molotov"),
-            ("FLASH", "Place Flash"),
-            ("HE", "Place HE Grenade"),
-        ):
-            btn = QPushButton(label)
-            btn.setCheckable(True)
-            btn.clicked.connect(lambda _c=False, k=tool_key: self.set_active_tool(k))
-            self.tool_buttons[tool_key] = btn
-            pl.addWidget(btn)
-        self.tool_buttons["DRAG"].setChecked(True)
-
-        lbl_side = QLabel("ARROW / THROW TEAM")
-        lbl_side.setFont(QFont("Consolas", 9, QFont.Weight.Bold))
-        lbl_side.setStyleSheet("color: #8B949E; border: none; padding-top: 8px;")
-        pl.addWidget(lbl_side)
-
-        side_row = QHBoxLayout()
-        self.btn_side_t = QPushButton("T Side")
-        self.btn_side_t.setCheckable(True)
-        self.btn_side_t.setChecked(True)
-        self.btn_side_t.setObjectName("AccentT")
-        self.btn_side_ct = QPushButton("CT Side")
-        self.btn_side_ct.setCheckable(True)
-        self.btn_side_t.clicked.connect(lambda: self._set_side("T"))
-        self.btn_side_ct.clicked.connect(lambda: self._set_side("CT"))
-        side_row.addWidget(self.btn_side_t)
-        side_row.addWidget(self.btn_side_ct)
-        pl.addLayout(side_row)
-
-        lbl_phases = QLabel("PHASE SEQUENCE (TaskQueue)")
-        lbl_phases.setFont(QFont("Consolas", 9, QFont.Weight.Bold))
-        lbl_phases.setStyleSheet("color: #8B949E; border: none; padding-top: 8px;")
-        pl.addWidget(lbl_phases)
-
-        self.list_phases = QListWidget()
-        self.list_phases.setFixedHeight(140)
-        self.list_phases.currentRowChanged.connect(self._on_phase_selected)
-        pl.addWidget(self.list_phases)
-
-        phase_btns = QHBoxLayout()
-        self.btn_add_phase = QPushButton("Add Phase")
-        self.btn_play_tactic = QPushButton("Play Tactic")
-        self.btn_play_tactic.setObjectName("AccentT")
-        self.btn_add_phase.clicked.connect(self.add_phase)
-        self.btn_play_tactic.clicked.connect(self.toggle_tactic_playback)
-        phase_btns.addWidget(self.btn_add_phase)
-        phase_btns.addWidget(self.btn_play_tactic)
-        pl.addLayout(phase_btns)
-
-        self.lbl_tool_hint = QLabel(
-            "Drag any of the 5 T / 5 CT tokens on the map. Right-click drag to pan, wheel to zoom."
+        self.tool_buttons: dict[str, QToolButton] = {}
+        tool_defs = (
+            ("SELECT", "select", "Select / Drag Object (V / 1)"),
+            ("PEN", "pen", "Freehand Pen (P / 2)"),
+            ("ARROW", "arrow", "Tactical Arrow (A / 3)"),
+            ("LINE", "line", "Straight / Sightline (L / 4)"),
+            (None, None, None),
+            ("SMOKE", "smoke", "Place Smoke (5) - Click or Drag for throw arc"),
+            ("MOLOTOV", "molotov", "Place Molotov (6) - Click or Drag for throw arc"),
+            ("FLASH", "flash", "Place Flashbang (7) - Click or Drag for throw arc"),
+            ("HE", "he", "Place HE Grenade (8) - Click or Drag for throw arc"),
+            ("C4", "c4", "Place C4 Bomb (9)"),
+            (None, None, None),
+            ("ADD_T", "add_t", "Spawn T Player (T)"),
+            ("ADD_CT", "add_ct", "Spawn CT Player (C)"),
+            ("TEXT", "text", "Place Text Callout (X)"),
+            ("ERASER", "eraser", "Eraser (E) - Click or drag over objects"),
         )
-        self.lbl_tool_hint.setWordWrap(True)
-        self.lbl_tool_hint.setStyleSheet("color: #8B949E; font-size: 11px; border: none; padding-top: 6px;")
-        pl.addWidget(self.lbl_tool_hint)
-        pl.addStretch(1)
+        for t_key, icon_name, tooltip in tool_defs:
+            if t_key is None:
+                sep = QFrame(dock)
+                sep.setFixedHeight(1)
+                sep.setStyleSheet("background-color: #242A36; border: none;")
+                dl.addWidget(sep)
+                continue
+            btn = QToolButton(dock)
+            btn.setCheckable(True)
+            btn.setFixedSize(40, 36)
+            btn.setToolTip(str(tooltip))
+            col_override = "#D49B38" if t_key == "ADD_T" else ("#5390D9" if t_key == "ADD_CT" else ("#D94B4B" if t_key == "C4" else "#DCE2EC"))
+            btn.setIcon(make_toggle_icon(str(icon_name), normal_color=col_override, active_color="#4C8BF5", size=18))
+            btn.setIconSize(QSize(18, 18))
+            btn.clicked.connect(lambda _c=False, k=t_key: self.set_active_tool(k))
+            self.tool_buttons[t_key] = btn
+            dl.addWidget(btn)
+        dl.addStretch(1)
+        self.tool_buttons["SELECT"].setChecked(True)
 
-        self.canvas = MapCanvas(body)
+        self.canvas = MapCanvas(body, connect_bus=False)
         self.canvas.show_match_hud = False
         for layer in create_default_layer_stack():
             self.canvas.add_layer(layer)
@@ -943,33 +1250,66 @@ class InteractiveTacticBoardWidget(QWidget):
         self.canvas.set_layer_enabled("TacticOverlayLayer", True)
         self.canvas.interaction_handler = self._handle_canvas_mouse
 
-        bl.addWidget(palette, stretch=0)
+        bl.addWidget(dock, stretch=0)
         bl.addWidget(self.canvas, stretch=1)
         outer.addWidget(body, stretch=1)
 
         self.bus.sig_tactic_phase_frame.connect(self._on_tactic_phase_frame)
 
-    def _set_side(self, side: str) -> None:
-        self.active_side = side
-        self.btn_side_t.setChecked(side == "T")
-        self.btn_side_ct.setChecked(side == "CT")
+    @staticmethod
+    def _make_vsep() -> QFrame:
+        sep = QFrame()
+        sep.setFixedWidth(1)
+        sep.setFixedHeight(22)
+        sep.setStyleSheet("background-color: #242A36; border: none;")
+        return sep
+
+    @staticmethod
+    def _make_icon_btn(icon_name: str, tooltip: str, slot: Callable[[], Any]) -> QToolButton:
+        btn = QToolButton()
+        btn.setIcon(make_vector_icon(icon_name, size=17))
+        btn.setIconSize(QSize(17, 17))
+        btn.setFixedSize(32, 30)
+        btn.setToolTip(tooltip)
+        btn.clicked.connect(slot)
+        return btn
+
+    def set_active_color(self, hex_color: str) -> None:
+        self.active_color = hex_color
+        for hc, btn in self._swatch_buttons.items():
+            btn.setChecked(hc == hex_color)
+
+    def _on_stroke_changed(self, _idx: int) -> None:
+        val = self.combo_stroke.currentData()
+        if val is not None:
+            self.stroke_width = float(val)
+
+    def _on_dashed_toggled(self, checked: bool | None = None) -> None:
+        self.dashed_lines = self.btn_dashed.isChecked() if checked is None else bool(checked)
 
     def set_active_tool(self, tool_key: str) -> None:
+        if tool_key not in self.tool_buttons:
+            return
         self.active_tool = tool_key
+        self._draft_object = None
         for k, btn in self.tool_buttons.items():
             btn.setChecked(k == tool_key)
-        hints = {
-            "DRAG": "Left-click and drag any T or CT player token to reposition it.",
-            "ARROW": "Click and drag on the map to draw a directional tactical route arrow.",
-            "SMOKE": "Click to place a Smoke, or drag from throw origin to landing spot.",
-            "MOLOTOV": "Click to place a Molotov, or drag from throw origin to landing spot.",
-            "FLASH": "Click to place a Flashbang, or drag from throw origin to pop spot.",
-            "HE": "Click to place an HE Grenade, or drag from throw origin to impact spot.",
-        }
-        self.lbl_tool_hint.setText(hints.get(tool_key, ""))
+        if tool_key in ("PEN", "ARROW", "LINE", "SMOKE", "MOLOTOV", "FLASH", "HE", "C4", "ADD_T", "ADD_CT", "TEXT"):
+            self.canvas.setCursor(Qt.CursorShape.CrossCursor)
+        else:
+            self.canvas.unsetCursor()
+
+    def cancel_current_action(self) -> None:
+        """Escape key handler: cancel draft, deselect object, return to Select tool."""
+        self._draft_object = None
+        self._drag_obj_id = None
+        self._erasing_active = False
+        self.selected_id = None
+        self.set_active_tool("SELECT")
+        self._sync_canvas()
 
     def load_map(self, map_name: str, seed_frame: dict[str, Any] | None = None) -> None:
-        """Switch Tactic Board map and seed 5T/5CT tokens across the map."""
+        """Load map radar and seed either replay frame objects or clean default 5T/5CT players."""
         self.stop_playback()
         self.canvas.load_map(map_name)
         idx = self.combo_map.findData(map_name)
@@ -978,316 +1318,755 @@ class InteractiveTacticBoardWidget(QWidget):
             self.combo_map.setCurrentIndex(idx)
             self.combo_map.blockSignals(False)
 
-        if self.engine is None:
-            return
-        self.engine.state["map_name"] = map_name
+        self.selected_id = None
+        self._draft_object = None
+        if self.undo_stack is not None:
+            self.undo_stack.clear()
+        if self.redo_stack is not None:
+            self.redo_stack.clear()
+
         if seed_frame is not None and isinstance(seed_frame, dict) and seed_frame.get("players"):
-            self.engine.load_from_match_tick(seed_frame, map_name=map_name)
+            self._seed_from_replay_frame(seed_frame)
         else:
-            self._seed_default_10_players(map_name)
-        self._refresh_phase_list()
-        self._sync_canvas_from_engine()
+            self._seed_default_10_players()
+        self._refresh_phase_combo()
+        self._sync_canvas()
 
-    def _seed_default_10_players(self, map_name: str) -> None:
-        """Populate 5 T and 5 CT tokens cleanly inside the active map's 1024x1024 radar."""
-        if self.engine is None:
-            return
-        self.engine.state = self.engine._build_initial_state(map_name, f"{map_name.upper()} Strat")
-        self.engine.undo_stack.clear()
-        self.engine.redo_stack.clear()
-        self.engine.active_phase_id = 1
-        phase1 = self.engine.get_phase(1)
-
-        # Place 5 Ts on east/south-east side and 5 CTs on west/north-west side in radar coords
+    def _seed_default_10_players(self) -> None:
+        """Create Phase 1 with 5 T and 5 CT editable player objects."""
         t_radar = [(770.0, 340.0), (740.0, 420.0), (710.0, 510.0), (740.0, 600.0), (700.0, 680.0)]
         ct_radar = [(280.0, 300.0), (310.0, 400.0), (340.0, 500.0), (310.0, 600.0), (270.0, 690.0)]
-
-        tokens: list[dict[str, Any]] = []
+        objs: list[dict[str, Any]] = []
         for idx, (rx, ry) in enumerate(t_radar, start=1):
             wx, wy = self.canvas.camera.radar_to_world(rx, ry)
-            tokens.append(
+            objs.append(
                 {
-                    "steam_id": f"T{idx}", "name": f"T{idx}", "side": "T",
-                    "x": round(wx, 1), "y": round(wy, 1), "z": 0.0, "yaw": 180.0,
-                    "hp": 100, "is_alive": True, "has_c4": idx == 1, "active_weapon": "AK-47",
+                    "id": self._next_id("t_player"), "kind": "t_player", "steam_id": f"T{idx}",
+                    "name": f"T{idx}", "side": "T", "x": round(wx, 1), "y": round(wy, 1),
+                    "z": 0.0, "yaw": 180.0, "hp": 100, "is_alive": True, "has_c4": idx == 1,
+                    "active_weapon": "AK-47",
                 }
             )
         for idx, (rx, ry) in enumerate(ct_radar, start=1):
             wx, wy = self.canvas.camera.radar_to_world(rx, ry)
-            tokens.append(
+            objs.append(
                 {
-                    "steam_id": f"CT{idx}", "name": f"CT{idx}", "side": "CT",
-                    "x": round(wx, 1), "y": round(wy, 1), "z": 0.0, "yaw": 0.0,
-                    "hp": 100, "is_alive": True, "has_defuser": idx <= 3, "active_weapon": "M4A1-S",
+                    "id": self._next_id("ct_player"), "kind": "ct_player", "steam_id": f"CT{idx}",
+                    "name": f"CT{idx}", "side": "CT", "x": round(wx, 1), "y": round(wy, 1),
+                    "z": 0.0, "yaw": 0.0, "hp": 100, "is_alive": True, "has_defuser": idx <= 3,
+                    "active_weapon": "M4A1-S",
                 }
             )
-        phase1["tokens"] = tokens
-        # Clone into existing phases if any
-        for ph in self.engine.state.get("phases", [])[1:]:
-            ph["tokens"] = [dict(t) for t in tokens]
+        self.phases = [{"phase_id": 1, "name": "Phase 1: Default", "objects": objs}]
+        self.active_phase_idx = 0
+
+    def _seed_from_replay_frame(self, frame: dict[str, Any]) -> None:
+        """Import alive players, active utilities, and C4 position from Replay into editable objects."""
+        objs: list[dict[str, Any]] = []
+        c4_placed = False
+        for p in frame.get("players", []):
+            if not isinstance(p, dict) or not p.get("is_alive", True):
+                continue
+            side = str(p.get("side", "T")).upper()
+            kind = "t_player" if side == "T" else "ct_player"
+            oid = self._next_id(kind)
+            objs.append(
+                {
+                    "id": oid,
+                    "kind": kind,
+                    "steam_id": str(p.get("steam_id", oid)),
+                    "name": str(p.get("name", side)),
+                    "side": side,
+                    "x": round(float(p.get("x", 0.0)), 1),
+                    "y": round(float(p.get("y", 0.0)), 1),
+                    "z": round(float(p.get("z", 0.0)), 1),
+                    "yaw": round(float(p.get("yaw", 0.0)), 1),
+                    "hp": int(p.get("hp", 100)),
+                    "is_alive": True,
+                    "has_c4": bool(p.get("has_c4", False)),
+                    "has_defuser": bool(p.get("has_defuser", False)),
+                    "active_weapon": str(p.get("active_weapon", "")),
+                }
+            )
+
+        for u in frame.get("active_utilities") or frame.get("utilities") or []:
+            if not isinstance(u, dict):
+                continue
+            u_type = str(u.get("type", "smoke")).lower()
+            if u_type in ("smoke", "molotov", "flash", "he"):
+                objs.append(
+                    {
+                        "id": self._next_id(u_type),
+                        "kind": u_type,
+                        "type": u_type,
+                        "x": round(float(u.get("x", 0.0)), 1),
+                        "y": round(float(u.get("y", 0.0)), 1),
+                        "origin_x": None,
+                        "origin_y": None,
+                    }
+                )
+
+        if "bomb_x" in frame and "bomb_y" in frame:
+            objs.append(
+                {
+                    "id": self._next_id("c4"),
+                    "kind": "c4",
+                    "x": round(float(frame["bomb_x"]), 1),
+                    "y": round(float(frame["bomb_y"]), 1),
+                }
+            )
+            c4_placed = True
+        if not c4_placed:
+            for p in objs:
+                if p.get("has_c4"):
+                    objs.append(
+                        {
+                            "id": self._next_id("c4"),
+                            "kind": "c4",
+                            "x": round(float(p["x"]) + 60.0, 1),
+                            "y": round(float(p["y"]), 1),
+                        }
+                    )
+                    break
+
+        round_num = int(frame.get("round_num", 1))
+        self.phases = [{"phase_id": 1, "name": f"Phase 1: R{round_num} Snapshot", "objects": objs}]
+        self.active_phase_idx = 0
 
     def _on_map_combo_changed(self, _index: int) -> None:
         map_key = self.combo_map.currentData()
         if isinstance(map_key, str) and map_key:
             self.load_map(map_key)
 
-    def _refresh_phase_list(self) -> None:
-        if self.engine is None:
-            return
-        self.list_phases.blockSignals(True)
-        self.list_phases.clear()
-        phases = self.engine.list_phases()
-        active_row = 0
-        for row_idx, ph in enumerate(phases):
-            pid = int(ph.get("phase_id", row_idx + 1))
-            name = str(ph.get("name", f"Phase {pid}"))
-            self.list_phases.addItem(f"P{pid}: {name}")
-            if pid == self.engine.active_phase_id:
-                active_row = row_idx
-        if phases:
-            self.list_phases.setCurrentRow(active_row)
-        self.list_phases.blockSignals(False)
+    def _refresh_phase_combo(self) -> None:
+        self.combo_phase.blockSignals(True)
+        self.combo_phase.clear()
+        for ph in self.phases:
+            self.combo_phase.addItem(str(ph["name"]), int(ph["phase_id"]))
+        if self.phases:
+            self.combo_phase.setCurrentIndex(self.active_phase_idx)
+        self.combo_phase.blockSignals(False)
 
-    def _on_phase_selected(self, row: int) -> None:
-        if self.engine is None or row < 0:
-            return
-        phases = self.engine.list_phases()
-        if row < len(phases):
-            pid = int(phases[row].get("phase_id", row + 1))
-            self.engine.set_active_phase(pid)
-            self._sync_canvas_from_engine()
+    def _on_phase_combo_changed(self, idx: int) -> None:
+        if 0 <= idx < len(self.phases):
+            self.active_phase_idx = idx
+            self.selected_id = None
+            self._sync_canvas()
 
     def add_phase(self) -> None:
-        if self.engine is None:
-            return
-        count = len(self.engine.list_phases()) + 1
-        ph = self.engine.add_phase(f"Phase {count}", clone_previous_tokens=True)
-        self.engine.set_active_phase(int(ph["phase_id"]))
-        self._refresh_phase_list()
-        self._sync_canvas_from_engine()
-        self.bus.emit_toast("INFO", f"Added Tactic Phase {ph['phase_id']}.")
+        next_id = len(self.phases) + 1
+        cloned = copy.deepcopy(self.active_objects())
+        self.phases.append({"phase_id": next_id, "name": f"Phase {next_id}: Execute", "objects": cloned})
+        self.active_phase_idx = len(self.phases) - 1
+        self._refresh_phase_combo()
+        self._sync_canvas()
+        self.bus.emit_toast("INFO", f"Added Phase {next_id}.")
+
+    # ------------------------------------------------------------------
+    # Object Manipulation: Hit-Test, Spawn, Move, Rename, Duplicate, Delete
+    # ------------------------------------------------------------------
+
+    def hit_test(self, wx: float, wy: float) -> dict[str, Any] | None:
+        """Accurate world-space hit-testing across players, utilities, C4, text, arrows, lines, pen."""
+        eff = max(0.25, self.canvas.camera.effective_scale())
+        scale = self.canvas.camera.scale if self.canvas.camera.scale != 0.0 else 5.0
+        px_to_world = scale / eff
+        circle_hit_w = max(75.0, 16.0 * px_to_world)
+        seg_hit_w = max(55.0, 11.0 * px_to_world)
+
+        objs = self.active_objects()
+        # Iterate top-down (reverse order so newly drawn items win clicks)
+        for obj in reversed(objs):
+            kind = str(obj.get("kind", "")).lower()
+            if kind in ("t_player", "ct_player", "c4"):
+                if math.hypot(wx - float(obj.get("x", 0.0)), wy - float(obj.get("y", 0.0))) <= circle_hit_w:
+                    return obj
+            elif kind in ("smoke", "molotov", "flash", "he"):
+                rad_w = max(circle_hit_w, 120.0 if kind in ("smoke", "molotov") else 85.0)
+                if math.hypot(wx - float(obj.get("x", 0.0)), wy - float(obj.get("y", 0.0))) <= rad_w:
+                    return obj
+                if obj.get("origin_x") is not None and obj.get("origin_y") is not None:
+                    if _point_to_segment_dist(wx, wy, float(obj["origin_x"]), float(obj["origin_y"]), float(obj["x"]), float(obj["y"])) <= seg_hit_w:
+                        return obj
+            elif kind == "text":
+                text_len = max(4, len(str(obj.get("text", "Note"))))
+                half_w = max(90.0, text_len * 5.0 * px_to_world)
+                half_h = max(45.0, 14.0 * px_to_world)
+                if abs(wx - float(obj.get("x", 0.0))) <= half_w and abs(wy - float(obj.get("y", 0.0))) <= half_h:
+                    return obj
+            elif kind in ("arrow", "line", "pen"):
+                pts = obj.get("points", [])
+                if isinstance(pts, list) and len(pts) >= 2:
+                    for i in range(len(pts) - 1):
+                        d = _point_to_segment_dist(
+                            wx, wy, float(pts[i][0]), float(pts[i][1]), float(pts[i + 1][0]), float(pts[i + 1][1])
+                        )
+                        if d <= seg_hit_w:
+                            return obj
+        return None
+
+    def find_object_by_id(self, obj_id: str | None) -> dict[str, Any] | None:
+        if obj_id is None:
+            return None
+        for obj in self.active_objects():
+            if str(obj.get("id", "")) == str(obj_id):
+                return obj
+        return None
+
+    @staticmethod
+    def _translate_object(obj: dict[str, Any], dx: float, dy: float) -> None:
+        """Translate any unified board object by (dx, dy) in world units."""
+        kind = str(obj.get("kind", "")).lower()
+        if kind in ("t_player", "ct_player", "c4", "text"):
+            obj["x"] = round(float(obj.get("x", 0.0)) + dx, 1)
+            obj["y"] = round(float(obj.get("y", 0.0)) + dy, 1)
+        elif kind in ("smoke", "molotov", "flash", "he"):
+            obj["x"] = round(float(obj.get("x", 0.0)) + dx, 1)
+            obj["y"] = round(float(obj.get("y", 0.0)) + dy, 1)
+            if obj.get("origin_x") is not None and obj.get("origin_y") is not None:
+                obj["origin_x"] = round(float(obj["origin_x"]) + dx, 1)
+                obj["origin_y"] = round(float(obj["origin_y"]) + dy, 1)
+        elif kind in ("arrow", "line", "pen"):
+            pts = obj.get("points", [])
+            obj["points"] = [(round(float(px) + dx, 1), round(float(py) + dy, 1)) for px, py in pts]
+
+    def spawn_player(self, side: str, wx: float, wy: float, custom_name: str | None = None) -> dict[str, Any]:
+        """Spawn an editable T or CT player token at (wx, wy) with ActionStack Undo support."""
+        before = copy.deepcopy(self.active_objects())
+        side_u = "T" if side.upper() == "T" else "CT"
+        kind = "t_player" if side_u == "T" else "ct_player"
+        existing_cnt = sum(1 for o in self.active_objects() if o.get("kind") == kind)
+        label = custom_name or f"{side_u}{existing_cnt + 1}"
+        oid = self._next_id(kind)
+        player_obj = {
+            "id": oid, "kind": kind, "steam_id": oid, "name": label, "side": side_u,
+            "x": round(wx, 1), "y": round(wy, 1), "z": 0.0,
+            "yaw": 180.0 if side_u == "T" else 0.0,
+            "hp": 100, "is_alive": True, "active_weapon": "AK-47" if side_u == "T" else "M4A1-S",
+        }
+        self.active_objects().append(player_obj)
+        self.selected_id = oid
+        self._push_undo_snapshot(before)
+        self._sync_canvas()
+        return player_obj
+
+    def delete_selected(self) -> bool:
+        """Delete the currently selected object (Del / Backspace)."""
+        if self.selected_id is None:
+            return False
+        before = copy.deepcopy(self.active_objects())
+        objs = self.active_objects()
+        for idx in range(len(objs)):
+            if str(objs[idx].get("id", "")) == str(self.selected_id):
+                del objs[idx]
+                self.selected_id = None
+                self._push_undo_snapshot(before)
+                self._sync_canvas()
+                return True
+        return False
+
+    def duplicate_selected(self) -> dict[str, Any] | None:
+        """Duplicate the selected object with a slight offset (Ctrl+D)."""
+        target = self.find_object_by_id(self.selected_id)
+        if target is None:
+            return None
+        before = copy.deepcopy(self.active_objects())
+        dup = copy.deepcopy(target)
+        new_id = self._next_id(str(dup.get("kind", "obj")))
+        dup["id"] = new_id
+        if "steam_id" in dup:
+            dup["steam_id"] = new_id
+        self._translate_object(dup, 110.0, -90.0)
+        self.active_objects().append(dup)
+        self.selected_id = new_id
+        self._push_undo_snapshot(before)
+        self._sync_canvas()
+        return dup
+
+    def edit_object_label(self, obj: dict[str, Any]) -> bool:
+        """Open inline rename/edit dialog for a player token or text callout."""
+        kind = str(obj.get("kind", "")).lower()
+        if kind in ("t_player", "ct_player"):
+            new_name, ok = QInputDialog.getText(self, "Rename Player / Role", "Name or Role (e.g. AWP, IGL, Lurk):", text=str(obj.get("name", "")))
+            if ok and new_name.strip():
+                before = copy.deepcopy(self.active_objects())
+                obj["name"] = new_name.strip()
+                self._push_undo_snapshot(before)
+                self._sync_canvas()
+                return True
+        elif kind == "text":
+            new_text, ok = QInputDialog.getText(self, "Edit Callout Note", "Callout text:", text=str(obj.get("text", "")))
+            if ok and new_text.strip():
+                before = copy.deepcopy(self.active_objects())
+                obj["text"] = new_text.strip()
+                self._push_undo_snapshot(before)
+                self._sync_canvas()
+                return True
+        return False
 
     def undo_action(self) -> bool:
-        if self.engine is None:
+        """Undo most recent mutation via BERO ActionStack (Ctrl+Z)."""
+        if self.undo_stack is None:
             return False
-        ok = bool(self.engine.undo())
-        self._sync_canvas_from_engine()
-        self.bus.emit_toast("INFO", "Undo applied." if ok else "Nothing to undo.")
-        return ok
+        rec = self.undo_stack.pop()
+        if not isinstance(rec, dict):
+            return False
+        p_idx = int(rec.get("phase_idx", self.active_phase_idx))
+        if 0 <= p_idx < len(self.phases):
+            self.active_phase_idx = p_idx
+            self.phases[p_idx]["objects"] = copy.deepcopy(rec["before"])
+        if self.redo_stack is not None:
+            self.redo_stack.push(rec)
+        self.selected_id = None
+        self._refresh_phase_combo()
+        self._sync_canvas()
+        return True
 
     def redo_action(self) -> bool:
-        if self.engine is None:
+        """Redo most recently undone mutation via BERO ActionStack (Ctrl+Y)."""
+        if self.redo_stack is None:
             return False
-        ok = bool(self.engine.redo())
-        self._sync_canvas_from_engine()
-        self.bus.emit_toast("INFO", "Redo applied." if ok else "Nothing to redo.")
-        return ok
+        rec = self.redo_stack.pop()
+        if not isinstance(rec, dict):
+            return False
+        p_idx = int(rec.get("phase_idx", self.active_phase_idx))
+        if 0 <= p_idx < len(self.phases):
+            self.active_phase_idx = p_idx
+            self.phases[p_idx]["objects"] = copy.deepcopy(rec["after"])
+        if self.undo_stack is not None:
+            self.undo_stack.push(rec)
+        self.selected_id = None
+        self._refresh_phase_combo()
+        self._sync_canvas()
+        return True
 
     def clear_board(self) -> None:
+        self.stop_playback()
+        before = copy.deepcopy(self.active_objects())
+        self._seed_default_10_players()
+        self._push_undo_snapshot(before)
+        self.selected_id = None
+        self._refresh_phase_combo()
+        self._sync_canvas()
+        self.bus.emit_toast("INFO", "Tactic Board reset to default 5v5 positions.")
+
+    # ------------------------------------------------------------------
+    # BERO PhasedTacticEngine Bridge (TaskQueue Playback & ShareCodes)
+    # ------------------------------------------------------------------
+
+    def _sync_to_bero_engine(self) -> None:
+        """Mirror unified phases into BERO PhasedTacticEngine for TaskQueue playback & ShareCodes."""
         if self.engine is None:
             return
-        self.stop_playback()
-        self._seed_default_10_players(self.canvas.camera.map_name)
-        self._refresh_phase_list()
-        self._sync_canvas_from_engine()
-        self.bus.emit_toast("INFO", "Tactic Board reset.")
+        bero_phases: list[dict[str, Any]] = []
+        for idx, ph in enumerate(self.phases):
+            tokens: list[dict[str, Any]] = []
+            utilities: list[dict[str, Any]] = []
+            arrows: list[dict[str, Any]] = []
+            extras: list[dict[str, Any]] = []
+            for obj in ph.get("objects", []):
+                k = str(obj.get("kind", "")).lower()
+                if k in ("t_player", "ct_player"):
+                    tokens.append(copy.deepcopy(obj))
+                elif k in ("smoke", "molotov", "flash", "he"):
+                    u_c = copy.deepcopy(obj)
+                    u_c["type"] = k
+                    utilities.append(u_c)
+                elif k == "arrow" and len(obj.get("points", [])) >= 2:
+                    pts = obj["points"]
+                    arrows.append(
+                        {
+                            "id": obj["id"], "x1": pts[0][0], "y1": pts[0][1],
+                            "x2": pts[-1][0], "y2": pts[-1][1],
+                            "color": obj.get("color", "#D49B38"), "width": obj.get("width", 2.8),
+                            "dashed": bool(obj.get("dashed", False)),
+                        }
+                    )
+                else:
+                    extras.append(copy.deepcopy(obj))
+            bero_phases.append(
+                {
+                    "phase_id": int(ph.get("phase_id", idx + 1)),
+                    "name": str(ph.get("name", f"Phase {idx + 1}")),
+                    "start_time_sec": max(0.0, 115.0 - idx * 25.0),
+                    "end_time_sec": max(0.0, 90.0 - idx * 25.0),
+                    "duration_sec": 2.4,
+                    "tokens": tokens,
+                    "utilities": utilities,
+                    "arrows": arrows,
+                    "extras": extras,
+                }
+            )
+        self.engine.state["map_name"] = self.canvas.camera.map_name
+        self.engine.state["phases"] = bero_phases
 
     def toggle_tactic_playback(self) -> None:
         if self.engine is None:
             return
         if self.engine.is_playing():
             self.stop_playback()
-        else:
-            if len(self.engine.list_phases()) < 2:
-                # Auto-derive Phase 2 positions along drawn arrows so Play Tactic always animates
-                self._apply_arrows_to_new_phase()
-            self.engine.start_phased_playback(playback_speed=1.0)
-            self.btn_play_tactic.setText("Stop")
-            self.bus.emit_toast("INFO", "Playing phased tactic animation.")
-
-    def _apply_arrows_to_new_phase(self) -> None:
-        """If only 1 phase exists, build Phase 2 moving nearest tokens along drawn arrows."""
-        if self.engine is None:
             return
-        p1 = self.engine.get_phase(self.engine.active_phase_id)
-        p2 = self.engine.add_phase("Execute", clone_previous_tokens=True)
-        arrows = p1.get("arrows", [])
-        tokens = p2.get("tokens", [])
-        for arrow in arrows:
-            x1, y1 = float(arrow.get("x1", 0.0)), float(arrow.get("y1", 0.0))
-            x2, y2 = float(arrow.get("x2", 0.0)), float(arrow.get("y2", 0.0))
-            best_tok = None
-            best_d = 450.0
-            for tok in tokens:
-                d = math.hypot(float(tok["x"]) - x1, float(tok["y"]) - y1)
-                if d < best_d:
-                    best_d = d
-                    best_tok = tok
-            if best_tok is not None:
-                best_tok["x"] = x2
-                best_tok["y"] = y2
-                best_tok["yaw"] = round(math.degrees(math.atan2(y2 - y1, x2 - x1)), 1)
-        self._refresh_phase_list()
+        if len(self.phases) < 2:
+            # Auto-derive Phase 2 along drawn arrows so Play always demonstrates movement
+            p2_objs = copy.deepcopy(self.active_objects())
+            arrows = [o for o in p2_objs if o.get("kind") == "arrow" and len(o.get("points", [])) >= 2]
+            players = [o for o in p2_objs if o.get("kind") in ("t_player", "ct_player")]
+            for arr in arrows:
+                x1, y1 = float(arr["points"][0][0]), float(arr["points"][0][1])
+                x2, y2 = float(arr["points"][-1][0]), float(arr["points"][-1][1])
+                best_p = None
+                best_d = 480.0
+                for pl in players:
+                    d = math.hypot(float(pl["x"]) - x1, float(pl["y"]) - y1)
+                    if d < best_d:
+                        best_d = d
+                        best_p = pl
+                if best_p is not None:
+                    best_p["x"], best_p["y"] = x2, y2
+                    best_p["yaw"] = round(math.degrees(math.atan2(y2 - y1, x2 - x1)), 1)
+            self.phases.append({"phase_id": 2, "name": "Phase 2: Execute", "objects": p2_objs})
+            self._refresh_phase_combo()
+
+        self._sync_to_bero_engine()
+        self.engine.start_phased_playback(playback_speed=1.0)
+        self.btn_play_tactic.setText("Stop")
+        self.btn_play_tactic.setIcon(make_vector_icon("pause", size=15))
 
     def stop_playback(self) -> None:
         if self.engine is not None and self.engine.is_playing():
             self.engine.stop_playback()
         if hasattr(self, "btn_play_tactic"):
-            self.btn_play_tactic.setText("Play Tactic")
+            self.btn_play_tactic.setText("Play")
+            self.btn_play_tactic.setIcon(make_vector_icon("play", size=15))
 
     def _on_tactic_phase_frame(self, frame: dict[str, Any]) -> None:
         if not isinstance(frame, dict):
             return
         self.canvas.set_frame(frame)
         if self.engine is not None and not self.engine.is_playing():
-            self.btn_play_tactic.setText("Play Tactic")
+            self.btn_play_tactic.setText("Play")
+            self.btn_play_tactic.setIcon(make_vector_icon("play", size=15))
 
-    def _export_share_code_dialog(self) -> None:
+    def export_share_code_dialog(self) -> str:
         if self.engine is None:
-            return
+            return ""
+        self._sync_to_bero_engine()
         code = self.engine.export_share_code()
-        clipboard = QApplication.clipboard()
-        if clipboard is not None:
-            clipboard.setText(code)
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(code)
         self.bus.emit_toast("INFO", f"ShareCode copied ({len(code)} chars).")
-        QMessageBox.information(self, "Tactic ShareCode", f"Copied to clipboard:\n\n{code}")
+        if self.isVisible():
+            QMessageBox.information(self, "Tactic ShareCode", f"Copied to clipboard:\n\n{code}")
+        return code
 
-    def _import_share_code_dialog(self) -> None:
+    def import_share_code_dialog(self) -> None:
         if self.engine is None:
             return
         code, ok = QInputDialog.getText(self, "Import Tactic ShareCode", "Paste STRAT-V1-... code:")
         if not ok or not code.strip():
             return
         loaded = self.engine.import_share_code(code.strip())
-        if loaded is not None:
-            self.canvas.load_map(str(loaded.get("map_name", "de_mirage")))
-            self._refresh_phase_list()
-            self._sync_canvas_from_engine()
+        if loaded is None:
+            return
+        self.canvas.load_map(str(loaded.get("map_name", "de_mirage")))
+        rebuilt: list[dict[str, Any]] = []
+        for idx, ph in enumerate(loaded.get("phases", [])):
+            objs: list[dict[str, Any]] = []
+            for t in ph.get("tokens", []):
+                t_c = dict(t)
+                t_c.setdefault("kind", "t_player" if str(t_c.get("side", "T")).upper() == "T" else "ct_player")
+                t_c.setdefault("id", str(t_c.get("steam_id", self._next_id("player"))))
+                objs.append(t_c)
+            for u in ph.get("utilities", []):
+                u_c = dict(u)
+                u_c.setdefault("kind", str(u_c.get("type", "smoke")).lower())
+                u_c.setdefault("id", self._next_id("util"))
+                objs.append(u_c)
+            for a in ph.get("arrows", []):
+                objs.append(
+                    {
+                        "id": str(a.get("id", self._next_id("arrow"))),
+                        "kind": "arrow",
+                        "points": [(float(a.get("x1", 0.0)), float(a.get("y1", 0.0))), (float(a.get("x2", 0.0)), float(a.get("y2", 0.0)))],
+                        "color": str(a.get("color", "#D49B38")),
+                        "width": float(a.get("width", 2.8)),
+                        "dashed": bool(a.get("dashed", False)),
+                    }
+                )
+            for ex in ph.get("extras", []):
+                if isinstance(ex, dict):
+                    objs.append(dict(ex))
+            rebuilt.append({"phase_id": int(ph.get("phase_id", idx + 1)), "name": str(ph.get("name", f"Phase {idx + 1}")), "objects": objs})
+        if rebuilt:
+            self.phases = rebuilt
+            self.active_phase_idx = 0
+            self._refresh_phase_combo()
+            self._sync_canvas()
 
     def _handle_back(self) -> None:
         self.stop_playback()
         self._on_back_to_menu()
 
-    def _sync_canvas_from_engine(self) -> None:
-        """Push active phase tokens, arrows, and utilities onto Tactic MapCanvas."""
-        if self.engine is None:
-            return
-        phase = self.engine.get_phase(self.engine.active_phase_id)
-        tokens = [dict(t) for t in phase.get("tokens", [])]
-        arrows_render: list[dict[str, Any]] = []
-        for a in phase.get("arrows", []):
-            arrows_render.append(
-                {
-                    "points": [(float(a.get("x1", 0.0)), float(a.get("y1", 0.0))), (float(a.get("x2", 0.0)), float(a.get("y2", 0.0)))],
-                    "color": str(a.get("color", "#FFB300")),
-                }
-            )
-        draft_arrow = None
-        if self._draft_arrow_start is not None and self._draft_arrow_end is not None:
-            draft_arrow = {
-                "points": [self._draft_arrow_start, self._draft_arrow_end],
-                "color": "#FFB300" if self.active_side == "T" else "#00E5FF",
-            }
-        tactic_overlay = {
-            "arrows": arrows_render,
-            "draft_arrow": draft_arrow,
-            "utilities": list(phase.get("utilities", [])),
-        }
+    def _sync_canvas(self) -> None:
+        """Sync unified objects (players + overlays) to Tactic MapCanvas."""
+        objs = self.active_objects()
+        players = [o for o in objs if o.get("kind") in ("t_player", "ct_player")]
+        overlays = [o for o in objs if o.get("kind") not in ("t_player", "ct_player")]
         frame = {
             "tick": 0, "round_num": 1, "time_remaining_sec": 115.0,
             "bomb_state": "carried", "t_score": 0, "ct_score": 0,
-            "players": tokens, "active_utilities": [], "flying_grenades": [], "combat_events": [],
+            "players": players, "active_utilities": [], "flying_grenades": [], "combat_events": [],
         }
-        self.canvas.set_context_value("tactic_board_data", tactic_overlay)
+        self.canvas.set_context_value("tactic_selected_id", self.selected_id)
+        self.canvas.set_context_value(
+            "tactic_board_data",
+            {"objects": overlays, "draft_object": self._draft_object},
+        )
         self.canvas.set_frame(frame)
 
-    def _handle_canvas_mouse(self, event_kind: str, wx: float, wy: float, _btn: Any) -> bool:
-        """Interactive mouse dispatcher for Drag Player, Draw Arrow, and Place Utilities."""
-        if self.engine is None:
-            return False
-        phase = self.engine.get_phase(self.engine.active_phase_id)
-
-        if self.active_tool == "DRAG":
-            if event_kind == "press":
-                best_id: str | None = None
-                best_d = 120.0
-                for tok in phase.get("tokens", []):
-                    d = math.hypot(float(tok["x"]) - wx, float(tok["y"]) - wy)
-                    if d < best_d:
-                        best_d = d
-                        best_id = str(tok["steam_id"])
-                if best_id is not None:
-                    self._dragging_token_id = best_id
-                    self._drag_origin_world = (wx, wy)
-                    return True
+    def _handle_canvas_mouse(self, event_kind: str, wx: float, wy: float, extra: Any) -> bool:
+        """Full interactive canvas event handler for all 13 Tactic Board tools."""
+        # Right-click context menu on any object
+        if event_kind == "context_menu":
+            hit = self.hit_test(wx, wy)
+            if hit is None:
                 return False
-            if event_kind == "move" and self._dragging_token_id is not None:
-                # Live preview update while dragging
-                for tok in self.canvas.current_frame.get("players", []):
-                    if str(tok.get("steam_id")) == self._dragging_token_id:
-                        tok["x"] = round(wx, 1)
-                        tok["y"] = round(wy, 1)
-                        break
+            self.selected_id = str(hit["id"])
+            self._sync_canvas()
+            menu = QMenu(self)
+            menu.setStyleSheet(
+                "QMenu { background-color: #181C25; color: #EDF0F5; border: 1px solid #242A36; padding: 4px; }"
+                "QMenu::item { padding: 6px 14px; border-radius: 4px; }"
+                "QMenu::item:selected { background-color: #222834; color: #4C8BF5; }"
+            )
+            act_dup = QAction("Duplicate (Ctrl+D)", menu)
+            act_dup.triggered.connect(self.duplicate_selected)
+            menu.addAction(act_dup)
+
+            if hit.get("kind") in ("t_player", "ct_player", "text"):
+                act_edit = QAction("Rename / Edit", menu)
+                act_edit.triggered.connect(lambda: self.edit_object_label(hit))
+                menu.addAction(act_edit)
+
+            act_del = QAction("Delete (Del)", menu)
+            act_del.triggered.connect(self.delete_selected)
+            menu.addAction(act_del)
+            if isinstance(extra, QPoint):
+                menu.exec(extra)
+            return True
+
+        # Double-click to rename player or edit text callout
+        if event_kind == "double_click":
+            hit = self.hit_test(wx, wy)
+            if hit is not None and hit.get("kind") in ("t_player", "ct_player", "text"):
+                self.selected_id = str(hit["id"])
+                return self.edit_object_label(hit)
+            return False
+
+        # SELECT / DRAG tool
+        if self.active_tool == "SELECT":
+            if event_kind == "press":
+                hit = self.hit_test(wx, wy)
+                if hit is not None:
+                    self.selected_id = str(hit["id"])
+                    self._drag_obj_id = self.selected_id
+                    self._drag_last_world = (wx, wy)
+                    self._drag_pre_snapshot = copy.deepcopy(self.active_objects())
+                    self._drag_changed = False
+                    self._sync_canvas()
+                    return True
+                self.selected_id = None
+                self._sync_canvas()
+                return False
+            if event_kind == "move" and self._drag_obj_id is not None and self._drag_last_world is not None:
+                dx = wx - self._drag_last_world[0]
+                dy = wy - self._drag_last_world[1]
+                obj = self.find_object_by_id(self._drag_obj_id)
+                if obj is not None and (abs(dx) > 0.2 or abs(dy) > 0.2):
+                    self._translate_object(obj, dx, dy)
+                    self._drag_last_world = (wx, wy)
+                    self._drag_changed = True
+                    self._sync_canvas()
                 return True
-            if event_kind == "release" and self._dragging_token_id is not None:
-                tid = self._dragging_token_id
-                self._dragging_token_id = None
-                self.engine.move_token(tid, round(wx, 1), round(wy, 1))
-                self._sync_canvas_from_engine()
+            if event_kind == "release" and self._drag_obj_id is not None:
+                if self._drag_changed and self._drag_pre_snapshot is not None:
+                    self._push_undo_snapshot(self._drag_pre_snapshot)
+                self._drag_obj_id = None
+                self._drag_last_world = None
+                self._drag_pre_snapshot = None
+                self._drag_changed = False
+                self._sync_canvas()
                 return True
             return False
 
-        if self.active_tool == "ARROW":
+        # FREEHAND PEN tool
+        if self.active_tool == "PEN":
             if event_kind == "press":
-                self._draft_arrow_start = (round(wx, 1), round(wy, 1))
-                self._draft_arrow_end = (round(wx, 1), round(wy, 1))
-                self._sync_canvas_from_engine()
-                return True
-            if event_kind == "move" and self._draft_arrow_start is not None:
-                self._draft_arrow_end = (round(wx, 1), round(wy, 1))
-                self._sync_canvas_from_engine()
-                return True
-            if event_kind == "release" and self._draft_arrow_start is not None:
-                x1, y1 = self._draft_arrow_start
-                x2, y2 = round(wx, 1), round(wy, 1)
-                self._draft_arrow_start = None
-                self._draft_arrow_end = None
-                if math.hypot(x2 - x1, y2 - y1) >= 20.0:
-                    col = "#FFB300" if self.active_side == "T" else "#00E5FF"
-                    self.engine.draw_arrow(x1, y1, x2, y2, color=col)
-                self._sync_canvas_from_engine()
-                return True
-            return False
-
-        if self.active_tool in ("SMOKE", "MOLOTOV", "FLASH", "HE"):
-            if event_kind == "press":
-                self._draft_util_origin = (round(wx, 1), round(wy, 1))
-                return True
-            if event_kind == "release" and self._draft_util_origin is not None:
-                ox, oy = self._draft_util_origin
-                self._draft_util_origin = None
-                lx, ly = round(wx, 1), round(wy, 1)
-                dragged = math.hypot(lx - ox, ly - oy) >= 45.0
-                util_obj: dict[str, Any] = {
-                    "id": f"tb_{self.active_tool.lower()}_{int(time.monotonic() * 1000)}",
-                    "type": self.active_tool.lower(),
-                    "x": lx,
-                    "y": ly,
-                    "z": 0.0,
-                    "origin_x": ox if dragged else None,
-                    "origin_y": oy if dragged else None,
-                    "side": self.active_side,
+                self._draft_object = {
+                    "id": self._next_id("pen"), "kind": "pen",
+                    "points": [(round(wx, 1), round(wy, 1))],
+                    "color": self.active_color, "width": self.stroke_width, "dashed": False,
                 }
-                self.engine.add_utility(util_obj)
-                self._sync_canvas_from_engine()
+                self._sync_canvas()
+                return True
+            if event_kind == "move" and self._draft_object is not None:
+                pts = self._draft_object["points"]
+                if math.hypot(wx - pts[-1][0], wy - pts[-1][1]) >= 12.0:
+                    pts.append((round(wx, 1), round(wy, 1)))
+                    self._sync_canvas()
+                return True
+            if event_kind == "release" and self._draft_object is not None:
+                pts = self._draft_object["points"]
+                if len(pts) == 1:
+                    pts.append((round(wx + 2.0, 1), round(wy + 2.0, 1)))
+                before = copy.deepcopy(self.active_objects())
+                committed = self._draft_object
+                self._draft_object = None
+                self.active_objects().append(committed)
+                self.selected_id = committed["id"]
+                self._push_undo_snapshot(before)
+                self._sync_canvas()
+                return True
+            return False
+
+        # ARROW & STRAIGHT LINE tools
+        if self.active_tool in ("ARROW", "LINE"):
+            kind = "arrow" if self.active_tool == "ARROW" else "line"
+            if event_kind == "press":
+                self._draft_object = {
+                    "id": self._next_id(kind), "kind": kind,
+                    "points": [(round(wx, 1), round(wy, 1)), (round(wx, 1), round(wy, 1))],
+                    "color": self.active_color, "width": self.stroke_width, "dashed": self.dashed_lines,
+                }
+                self._sync_canvas()
+                return True
+            if event_kind == "move" and self._draft_object is not None:
+                self._draft_object["points"][1] = (round(wx, 1), round(wy, 1))
+                self._sync_canvas()
+                return True
+            if event_kind == "release" and self._draft_object is not None:
+                p0, p1 = self._draft_object["points"][0], (round(wx, 1), round(wy, 1))
+                self._draft_object["points"][1] = p1
+                committed = self._draft_object
+                self._draft_object = None
+                if math.hypot(p1[0] - p0[0], p1[1] - p0[1]) >= 20.0:
+                    before = copy.deepcopy(self.active_objects())
+                    self.active_objects().append(committed)
+                    self.selected_id = committed["id"]
+                    self._push_undo_snapshot(before)
+                self._sync_canvas()
+                return True
+            return False
+
+        # UTILITIES (SMOKE, MOLOTOV, FLASH, HE) - click to drop or drag for throw arc
+        if self.active_tool in ("SMOKE", "MOLOTOV", "FLASH", "HE"):
+            kind = self.active_tool.lower()
+            if event_kind == "press":
+                self._draft_object = {
+                    "id": self._next_id(kind), "kind": kind, "type": kind,
+                    "x": round(wx, 1), "y": round(wy, 1),
+                    "origin_x": round(wx, 1), "origin_y": round(wy, 1),
+                }
+                self._sync_canvas()
+                return True
+            if event_kind == "move" and self._draft_object is not None:
+                self._draft_object["x"] = round(wx, 1)
+                self._draft_object["y"] = round(wy, 1)
+                self._sync_canvas()
+                return True
+            if event_kind == "release" and self._draft_object is not None:
+                committed = self._draft_object
+                self._draft_object = None
+                ox, oy = float(committed["origin_x"]), float(committed["origin_y"])
+                lx, ly = round(wx, 1), round(wy, 1)
+                committed["x"], committed["y"] = lx, ly
+                if math.hypot(lx - ox, ly - oy) < 45.0:
+                    committed["origin_x"] = None
+                    committed["origin_y"] = None
+                before = copy.deepcopy(self.active_objects())
+                self.active_objects().append(committed)
+                self.selected_id = committed["id"]
+                self._push_undo_snapshot(before)
+                self._sync_canvas()
+                return True
+            return False
+
+        # C4 BOMB placement
+        if self.active_tool == "C4" and event_kind == "press":
+            before = copy.deepcopy(self.active_objects())
+            c4_obj = {"id": self._next_id("c4"), "kind": "c4", "x": round(wx, 1), "y": round(wy, 1)}
+            self.active_objects().append(c4_obj)
+            self.selected_id = c4_obj["id"]
+            self._push_undo_snapshot(before)
+            self._sync_canvas()
+            return True
+
+        # SPAWN T / CT PLAYER
+        if self.active_tool in ("ADD_T", "ADD_CT") and event_kind == "press":
+            self.spawn_player("T" if self.active_tool == "ADD_T" else "CT", wx, wy)
+            return True
+
+        # TEXT CALLOUT placement
+        if self.active_tool == "TEXT" and event_kind == "press":
+            note_text = "Callout"
+            if self.isVisible():
+                txt, ok = QInputDialog.getText(self, "Place Text Callout", "Label text:", text="Execute Timing")
+                if not ok or not txt.strip():
+                    return True
+                note_text = txt.strip()
+            before = copy.deepcopy(self.active_objects())
+            t_obj = {
+                "id": self._next_id("text"), "kind": "text",
+                "x": round(wx, 1), "y": round(wy, 1),
+                "text": note_text, "color": self.active_color,
+            }
+            self.active_objects().append(t_obj)
+            self.selected_id = t_obj["id"]
+            self._push_undo_snapshot(before)
+            self._sync_canvas()
+            return True
+
+        # ERASER tool (click or drag over any object)
+        if self.active_tool == "ERASER":
+            if event_kind == "press":
+                self._erasing_active = True
+                self._erase_pre_snapshot = copy.deepcopy(self.active_objects())
+                self._erase_changed = False
+                self._erase_at(wx, wy)
+                return True
+            if event_kind == "move" and self._erasing_active:
+                self._erase_at(wx, wy)
+                return True
+            if event_kind == "release" and self._erasing_active:
+                if self._erase_changed and self._erase_pre_snapshot is not None:
+                    self._push_undo_snapshot(self._erase_pre_snapshot)
+                self._erasing_active = False
+                self._erase_pre_snapshot = None
+                self._erase_changed = False
                 return True
             return False
 
         return False
 
+    def _erase_at(self, wx: float, wy: float) -> bool:
+        hit = self.hit_test(wx, wy)
+        if hit is None:
+            return False
+        objs = self.active_objects()
+        for idx in range(len(objs)):
+            if objs[idx]["id"] == hit["id"]:
+                if self.selected_id == hit["id"]:
+                    self.selected_id = None
+                del objs[idx]
+                self._erase_changed = True
+                self._sync_canvas()
+                return True
+        return False
+
 
 # ====================================================================
-# 5. MAIN APPLICATION WINDOW (3-SCREEN QStackedWidget SHELL)
+# 6. MAIN APPLICATION WINDOW (REFINED PRO ESPORTS SHELL)
 # ====================================================================
 
 class CS2StratLabWindow(QMainWindow):
@@ -1297,152 +2076,163 @@ class CS2StratLabWindow(QMainWindow):
     SCREEN_REPLAY: int = 1
     SCREEN_TACTIC_BOARD: int = 2
 
-    _DARK_QSS: str = """
+    _PRO_QSS: str = """
     QMainWindow, QWidget {
-        background-color: #0D1117;
-        color: #E6EDF3;
-        font-family: "Segoe UI", sans-serif;
+        background-color: #0B0D11;
+        color: #EDF0F5;
+        font-family: "Inter", "Segoe UI", sans-serif;
+        font-size: 12px;
     }
-    QFrame#TopBar, QFrame#TimelineBar, QFrame#MenuCard {
-        background-color: #161B22;
-        border: 1px solid #21262D;
+    QFrame#TopBar, QFrame#TimelineBar {
+        background-color: #12151C;
+        border: none;
+        border-bottom: 1px solid #242A36;
+    }
+    QFrame#TimelineBar {
+        border-bottom: none;
+        border-top: 1px solid #242A36;
     }
     QFrame#MenuCard {
-        border-radius: 10px;
+        background-color: #12151C;
+        border: 1px solid #242A36;
+        border-radius: 8px;
     }
-    QPushButton {
-        background-color: #1C2330;
-        color: #E6EDF3;
-        border: 1px solid #2D3748;
+    QPushButton, QToolButton {
+        background-color: #181C25;
+        color: #EDF0F5;
+        border: 1px solid #242A36;
         border-radius: 6px;
-        padding: 6px 11px;
-        font-family: Consolas;
+        padding: 5px 10px;
         font-size: 11px;
-        font-weight: bold;
+        font-weight: 600;
     }
-    QPushButton:hover {
-        border-color: #00E5FF;
-        color: #00E5FF;
+    QPushButton:hover, QToolButton:hover {
+        background-color: #222834;
+        border-color: #364054;
     }
-    QPushButton:checked {
-        background-color: #112A36;
-        border-color: #00E5FF;
-        color: #00E5FF;
+    QPushButton:checked, QToolButton:checked {
+        background-color: #1C273A;
+        border-color: #4C8BF5;
+        color: #EDF0F5;
     }
     QPushButton#PrimaryBtn {
-        background-color: #0E3A4A;
-        border: 1px solid #00E5FF;
-        color: #00E5FF;
-        padding: 10px 16px;
+        background-color: #234782;
+        border: 1px solid #4C8BF5;
+        color: #EDF0F5;
+        padding: 9px 16px;
         font-size: 12px;
     }
     QPushButton#PrimaryBtn:hover {
-        background-color: #135066;
-        color: #FFFFFF;
+        background-color: #2D5AA3;
     }
-    QPushButton#AccentT {
-        border-color: #6B4E00;
-        color: #FFB300;
+    QPushButton#SubtleBtn {
+        background-color: transparent;
+        border: 1px solid #242A36;
+        color: #949EAE;
+        padding: 7px 14px;
     }
-    QPushButton#AccentT:hover, QPushButton#AccentT:checked {
-        background-color: #2B2108;
-        border-color: #FFB300;
-        color: #FFB300;
-    }
-    QPushButton#DangerBtn {
-        background-color: #2B1218;
-        border: 1px solid #FF1744;
-        color: #FF5252;
-    }
-    QPushButton#DangerBtn:hover {
-        background-color: #4A1822;
-        color: #FFFFFF;
+    QPushButton#SubtleBtn:hover {
+        background-color: #181C25;
+        color: #EDF0F5;
     }
     QLineEdit {
-        background-color: #0D1117;
-        color: #E6EDF3;
-        border: 1px solid #2D3748;
+        background-color: #0B0D11;
+        color: #EDF0F5;
+        border: 1px solid #242A36;
         border-radius: 6px;
         padding: 7px 10px;
-        font-family: Consolas;
-        font-size: 11px;
+        font-size: 12px;
     }
     QLineEdit:focus {
-        border-color: #00E5FF;
+        border-color: #4C8BF5;
     }
     QProgressBar {
-        background-color: #0D1117;
-        border: 1px solid #2D3748;
-        border-radius: 6px;
+        background-color: #0B0D11;
+        border: 1px solid #242A36;
+        border-radius: 5px;
         text-align: center;
-        color: #E6EDF3;
-        font-family: Consolas;
+        color: #EDF0F5;
+        font-family: "JetBrains Mono", "Consolas", monospace;
         font-size: 10px;
     }
     QProgressBar::chunk {
-        background-color: #00E5FF;
-        border-radius: 5px;
+        background-color: #4C8BF5;
+        border-radius: 4px;
     }
     QTabWidget::pane {
-        border: 1px solid #21262D;
-        background-color: #161B22;
+        border: none;
+        border-left: 1px solid #242A36;
+        background-color: #12151C;
     }
     QTabBar::tab {
-        background-color: #0D1117;
-        color: #8B949E;
-        border: 1px solid #21262D;
-        padding: 7px 8px;
-        font-family: Consolas;
-        font-size: 10px;
-        font-weight: bold;
+        background-color: #0B0D11;
+        color: #949EAE;
+        border: none;
+        border-bottom: 2px solid transparent;
+        padding: 8px 10px;
+        font-size: 11px;
+        font-weight: 600;
+    }
+    QTabBar::tab:hover {
+        color: #EDF0F5;
     }
     QTabBar::tab:selected {
-        background-color: #161B22;
-        color: #00E5FF;
-        border-bottom: 2px solid #00E5FF;
+        background-color: #12151C;
+        color: #EDF0F5;
+        border-bottom: 2px solid #4C8BF5;
     }
     QListWidget {
-        background-color: #0D1117;
-        border: 1px solid #21262D;
+        background-color: #0B0D11;
+        border: 1px solid #242A36;
         border-radius: 6px;
-        font-family: Consolas;
         font-size: 11px;
+        outline: none;
     }
     QListWidget::item {
-        padding: 7px;
-        border-bottom: 1px solid #1C2330;
+        padding: 7px 8px;
+        border-bottom: 1px solid #181C25;
+    }
+    QListWidget::item:hover {
+        background-color: #181C25;
     }
     QListWidget::item:selected {
-        background-color: #1C2A3A;
-        color: #FFFFFF;
+        background-color: #222834;
+        color: #EDF0F5;
     }
     QComboBox {
-        background-color: #1C2330;
-        color: #E6EDF3;
-        border: 1px solid #2D3748;
-        border-radius: 5px;
+        background-color: #181C25;
+        color: #EDF0F5;
+        border: 1px solid #242A36;
+        border-radius: 6px;
         padding: 4px 8px;
-        font-family: Consolas;
         font-size: 11px;
     }
+    QComboBox:hover {
+        border-color: #364054;
+    }
     QSlider::groove:horizontal {
-        height: 6px;
-        background: #21262D;
-        border-radius: 3px;
+        height: 4px;
+        background: #242A36;
+        border-radius: 2px;
+    }
+    QSlider::sub-page:horizontal {
+        background: #4C8BF5;
+        border-radius: 2px;
     }
     QSlider::handle:horizontal {
-        background: #00E5FF;
-        width: 14px;
+        background: #EDF0F5;
+        border: 1px solid #4C8BF5;
+        width: 12px;
         margin: -4px 0;
-        border-radius: 7px;
+        border-radius: 6px;
     }
     """
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("CS2 StratLab - Tactical 2D Replay & Strategy Suite")
+        self.setWindowTitle("CS2 StratLab")
         self.resize(1500, 920)
-        self.setStyleSheet(self._DARK_QSS)
+        self.setStyleSheet(self._PRO_QSS)
 
         self.bus: EventBus = EventBus.instance()
         self.bridge: SafeModuleBridge = SafeModuleBridge()
@@ -1452,7 +2242,6 @@ class CS2StratLabWindow(QMainWindow):
         self.ai_coach: MacroAICoachEngine = MacroAICoachEngine(map_graph=self.map_graph)
         self.mistake_scanner: SmartMistakeScanner = SmartMistakeScanner()
 
-        # Teammate engines: DemoIngestService, EconomyAdvisor, Trie, LRUCache
         ingest_cls = self.bridge.get_symbol("DemoIngestService")
         self.ingest_service: Any = ingest_cls(parent=self) if ingest_cls is not None else None
         econ_cls = self.bridge.get_symbol("EconomyAdvisor")
@@ -1462,28 +2251,30 @@ class CS2StratLabWindow(QMainWindow):
         lru_cls = self.bridge.get_symbol("LRUCache")
         self.recent_cache: Any = lru_cls(max_capacity=12) if lru_cls is not None else None
 
-        # Active match state (None while on Main Menu!)
+        # Match & 60 FPS continuous interpolation playback state
         self.current_match: dict[str, Any] | None = None
         self.match_payload: dict[str, Any] = {}
         self.frames: list[dict[str, Any]] = []
         self.sorted_ticks: list[int] = []
         self.current_frame_idx: int = 0
+        self.playback_frame_pos: float = 0.0
         self.is_playing: bool = False
         self.playback_speed: float = 1.0
         self._base_fps: float = 16.0
-        self._frame_accumulator: float = 0.0
-        self._last_timer_ts: float = time.monotonic()
+        self._elapsed_timer = QElapsedTimer()
+        self._last_elapsed_ms: int = 0
+        self._last_hud_sync_ts: float = 0.0
+        self._last_hud_frame_idx: int = -1
 
         self.global_sound_enabled: bool = False
         self.heatmap_enabled: bool = False
         self.debug_graph_enabled: bool = False
         self.pinned_player: dict[str, Any] | None = None
-        self.per_player_sound_ids: set[str] = set()
         self.detected_mistakes: list[dict[str, Any]] = []
         self._scrubber_updating: bool = False
         self._recent_entries: list[dict[str, str]] = []
+        self._shortcuts_dialog: _ShortcutsReferenceDialog | None = None
 
-        # Build 3-screen QStackedWidget shell
         self.stack = QStackedWidget(self)
         self.setCentralWidget(self.stack)
 
@@ -1495,42 +2286,47 @@ class CS2StratLabWindow(QMainWindow):
             parent=self,
         )
 
-        self.stack.addWidget(self.menu_screen)     # Index 0
-        self.stack.addWidget(self.replay_screen)   # Index 1
-        self.stack.addWidget(self.tactic_screen)   # Index 2
+        self.stack.addWidget(self.menu_screen)     # 0
+        self.stack.addWidget(self.replay_screen)   # 1
+        self.stack.addWidget(self.tactic_screen)   # 2
         self.stack.setCurrentIndex(self.SCREEN_MAIN_MENU)
 
-        # Playback timer (60Hz accumulator -> smooth real-time playback)
+        # Locked 60 FPS continuous interpolation timer (16ms)
         self._playback_timer = QTimer(self)
+        self._playback_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._playback_timer.setInterval(16)
         self._playback_timer.timeout.connect(self._on_playback_tick)
 
         self._toast_banner = _FloatingToastBanner(self)
         self._connect_signals()
         self._mount_teammate_overlays()
-        self._setup_shortcuts()
         self._load_recent_demos_history()
         self._rebuild_quick_search_trie()
 
+        # Install unified conflict-free keyboard shortcut filter on QApplication
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            app_inst.installEventFilter(self)
+
     # ------------------------------------------------------------------
-    # Screen 0: Main Menu / Lobby
+    # Screen 0: Refined Main Menu with Visual Map Thumbnail Grid
     # ------------------------------------------------------------------
 
     def _build_main_menu_screen(self) -> QWidget:
-        """Build Screen 0 - Main Menu with Open .DEM, Tactic Board, Sandbox, Recent & Trie Search."""
         screen = QWidget(self)
         outer = QVBoxLayout(screen)
-        outer.setContentsMargins(48, 36, 48, 36)
+        outer.setContentsMargins(52, 34, 52, 32)
         outer.setSpacing(22)
 
-        # Header
+        # Minimal top wordmark header
         hdr = QHBoxLayout()
         title_box = QVBoxLayout()
+        title_box.setSpacing(3)
         title = QLabel("CS2 STRATLAB")
-        title.setFont(QFont("Consolas", 26, QFont.Weight.Bold))
-        title.setStyleSheet("color: #00E5FF;")
-        subtitle = QLabel("Tactical 2D Replay & Strategy Suite  |  HLTV 2D Live Engine + Deterministic Macro AI")
-        subtitle.setStyleSheet("color: #8B949E; font-size: 13px;")
+        title.setFont(QFont("Inter", 20, QFont.Weight.Bold))
+        title.setStyleSheet("color: #EDF0F5; letter-spacing: 1px;")
+        subtitle = QLabel("Tactical 2D Replay & Strategy Workspace")
+        subtitle.setStyleSheet("color: #949EAE; font-size: 13px;")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
         hdr.addLayout(title_box)
@@ -1538,29 +2334,31 @@ class CS2StratLabWindow(QMainWindow):
 
         status = self.bridge.module_status()
         live_cnt = sum(1 for v in status.values() if v)
-        badge = QLabel(f"Modules: {live_cnt}/{len(status)} Live")
-        badge.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
-        badge.setStyleSheet(
-            "background-color: #112A36; color: #00E676; border: 1px solid #00E676; "
-            "border-radius: 6px; padding: 6px 12px;"
+        status_pill = QLabel(f"Engine {live_cnt}/{len(status)} Live")
+        status_pill.setFont(QFont("Consolas", 9))
+        status_pill.setStyleSheet(
+            "background-color: #181C25; color: #949EAE; border: 1px solid #242A36; border-radius: 6px; padding: 5px 10px;"
         )
-        hdr.addWidget(badge)
+        btn_keys = QPushButton("Shortcuts (F1)")
+        btn_keys.setIcon(make_vector_icon("keyboard", size=15))
+        btn_keys.setObjectName("SubtleBtn")
+        btn_keys.clicked.connect(self.show_shortcuts_dialog)
+        hdr.addWidget(status_pill)
+        hdr.addWidget(btn_keys)
         outer.addLayout(hdr)
 
-        # Loading Progress Bar (hidden until a real .dem is being ingested)
+        # Loading Progress Bar (hidden until a real .dem is loading)
         self.menu_loading_box = QFrame(screen)
         self.menu_loading_box.setObjectName("MenuCard")
         lb = QHBoxLayout(self.menu_loading_box)
-        lb.setContentsMargins(16, 12, 16, 12)
+        lb.setContentsMargins(16, 10, 16, 10)
         lb.setSpacing(12)
         self.lbl_loading_status = QLabel("Idle")
-        self.lbl_loading_status.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
-        self.lbl_loading_status.setStyleSheet("color: #00E5FF; border: none;")
+        self.lbl_loading_status.setFont(QFont("Consolas", 10))
+        self.lbl_loading_status.setStyleSheet("color: #EDF0F5; border: none; background: transparent;")
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
         self.btn_cancel_ingest = QPushButton("Cancel")
-        self.btn_cancel_ingest.setObjectName("DangerBtn")
         self.btn_cancel_ingest.clicked.connect(self._cancel_demo_loading)
         lb.addWidget(self.lbl_loading_status)
         lb.addWidget(self.progress_bar, stretch=1)
@@ -1568,205 +2366,186 @@ class CS2StratLabWindow(QMainWindow):
         self.menu_loading_box.hide()
         outer.addWidget(self.menu_loading_box)
 
-        # Primary 3 Action Cards
-        cards_grid = QGridLayout()
-        cards_grid.setSpacing(18)
-        cards_grid.setColumnStretch(0, 1)
-        cards_grid.setColumnStretch(1, 1)
-        cards_grid.setColumnStretch(2, 1)
+        # Primary 2 Action Cards + Subtle Sandbox Strip
+        action_row = QHBoxLayout()
+        action_row.setSpacing(16)
 
-        # Card 1: Open Real .DEM Replay
         card_dem = QFrame(screen)
         card_dem.setObjectName("MenuCard")
         c1 = QVBoxLayout(card_dem)
-        c1.setContentsMargins(20, 20, 20, 20)
-        c1.setSpacing(10)
-        l1 = QLabel("OPEN .DEM REPLAY")
-        l1.setFont(QFont("Consolas", 13, QFont.Weight.Bold))
-        l1.setStyleSheet("color: #00E5FF; border: none; background: transparent;")
-        d1 = QLabel(
-            "Parse any real CS2 FACEIT, Premier, or HLTV .dem file in the background. "
-            "Automatically switches Valve radar, tracks real players, flying grenades, gunfire, and bomb timers."
-        )
-        d1.setWordWrap(True)
-        d1.setStyleSheet("color: #8B949E; font-size: 12px; border: none; background: transparent;")
-        self.btn_menu_open_dem = QPushButton("Open .DEM Replay")
+        c1.setContentsMargins(20, 18, 20, 18)
+        c1.setSpacing(8)
+        h1 = QLabel("Open .DEM Replay")
+        h1.setFont(QFont("Segoe UI", 13, QFont.Weight.DemiBold))
+        h1.setStyleSheet("color: #EDF0F5; background: transparent; border: none;")
+        p1 = QLabel("Parse FACEIT, Premier, or HLTV .dem replays with 60 FPS interpolation, real players, flying grenades, and Macro AI coaching.")
+        p1.setWordWrap(True)
+        p1.setStyleSheet("color: #949EAE; font-size: 12px; background: transparent; border: none;")
+        r1_btns = QHBoxLayout()
+        self.btn_menu_open_dem = QPushButton("Open .DEM File (Ctrl+O)")
+        self.btn_menu_open_dem.setIcon(make_vector_icon("folder", size=16))
         self.btn_menu_open_dem.setObjectName("PrimaryBtn")
         self.btn_menu_open_dem.clicked.connect(self._on_open_demo_clicked)
-        c1.addWidget(l1)
-        c1.addWidget(d1, stretch=1)
-        c1.addWidget(self.btn_menu_open_dem)
-        cards_grid.addWidget(card_dem, 0, 0)
+        self.btn_menu_sandbox = QPushButton("Mirage Demo Sandbox")
+        self.btn_menu_sandbox.setObjectName("SubtleBtn")
+        self.btn_menu_sandbox.clicked.connect(self._load_mirage_simulation)
+        r1_btns.addWidget(self.btn_menu_open_dem)
+        r1_btns.addWidget(self.btn_menu_sandbox)
+        r1_btns.addStretch(1)
+        c1.addWidget(h1)
+        c1.addWidget(p1)
+        c1.addLayout(r1_btns)
 
-        # Card 2: Interactive Tactic Board
         card_tb = QFrame(screen)
         card_tb.setObjectName("MenuCard")
         c2 = QVBoxLayout(card_tb)
-        c2.setContentsMargins(20, 20, 20, 20)
-        c2.setSpacing(10)
-        l2 = QLabel("INTERACTIVE TACTIC BOARD")
-        l2.setFont(QFont("Consolas", 13, QFont.Weight.Bold))
-        l2.setStyleSheet("color: #FFB300; border: none; background: transparent;")
-        d2 = QLabel(
-            "Design multi-phase CS2 strats on all 9 official competitive maps. "
-            "Drag 5T/5CT tokens, draw route arrows, place smokes/molotovs/flashes, animate phases, and export ShareCodes."
-        )
-        d2.setWordWrap(True)
-        d2.setStyleSheet("color: #8B949E; font-size: 12px; border: none; background: transparent;")
-        tb_row = QHBoxLayout()
-        self.combo_menu_map = QComboBox()
-        for map_key, display in _COMPETITIVE_MAPS:
-            self.combo_menu_map.addItem(display, map_key)
-        self.btn_menu_tactic = QPushButton("Tactic Board")
-        self.btn_menu_tactic.setObjectName("AccentT")
-        self.btn_menu_tactic.clicked.connect(self._open_tactic_board_from_menu)
-        tb_row.addWidget(self.combo_menu_map, stretch=1)
-        tb_row.addWidget(self.btn_menu_tactic)
-        c2.addWidget(l2)
-        c2.addWidget(d2, stretch=1)
-        c2.addLayout(tb_row)
-        cards_grid.addWidget(card_tb, 0, 1)
+        c2.setContentsMargins(20, 18, 20, 18)
+        c2.setSpacing(8)
+        h2 = QLabel("Tactic Board")
+        h2.setFont(QFont("Segoe UI", 13, QFont.Weight.DemiBold))
+        h2.setStyleSheet("color: #EDF0F5; background: transparent; border: none;")
+        p2 = QLabel("Interactive strategy editor with freehand drawing, arrows, utility trajectories, C4 placement, spawnable players, Undo/Redo, and ShareCodes.")
+        p2.setWordWrap(True)
+        p2.setStyleSheet("color: #949EAE; font-size: 12px; background: transparent; border: none;")
+        r2_btns = QHBoxLayout()
+        self.btn_menu_tactic = QPushButton("Launch Tactic Board")
+        self.btn_menu_tactic.setIcon(make_vector_icon("send_board", size=16))
+        self.btn_menu_tactic.clicked.connect(lambda: self.open_tactic_board("de_mirage"))
+        r2_btns.addWidget(self.btn_menu_tactic)
+        r2_btns.addStretch(1)
+        c2.addWidget(h2)
+        c2.addWidget(p2)
+        c2.addLayout(r2_btns)
 
-        # Card 3: Built-In Mirage Sandbox (Explicitly offline)
-        card_sim = QFrame(screen)
-        card_sim.setObjectName("MenuCard")
-        c3 = QVBoxLayout(card_sim)
-        c3.setContentsMargins(20, 20, 20, 20)
-        c3.setSpacing(10)
-        l3 = QLabel("BUILT-IN MIRAGE SANDBOX")
-        l3.setFont(QFont("Consolas", 13, QFont.Weight.Bold))
-        l3.setStyleSheet("color: #00E676; border: none; background: transparent;")
-        d3 = QLabel(
-            "Offline 240-frame simulated de_mirage Round 16 sandbox for testing AI Coach, "
-            "Mistake Scanner, Heatmaps, and Flying Grenade overlays without a .dem file."
-        )
-        d3.setWordWrap(True)
-        d3.setStyleSheet("color: #8B949E; font-size: 12px; border: none; background: transparent;")
-        self.btn_menu_sandbox = QPushButton("Built-In Mirage Sandbox")
-        self.btn_menu_sandbox.clicked.connect(self._load_mirage_simulation)
-        c3.addWidget(l3)
-        c3.addWidget(d3, stretch=1)
-        c3.addWidget(self.btn_menu_sandbox)
-        cards_grid.addWidget(card_sim, 0, 2)
+        action_row.addWidget(card_dem, stretch=3)
+        action_row.addWidget(card_tb, stretch=2)
+        outer.addLayout(action_row)
 
-        outer.addLayout(cards_grid)
+        # Visual Map Grid (Real Valve Radar Thumbnails)
+        map_lbl = QLabel("Quick Launch Tactic Board by Map")
+        map_lbl.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
+        map_lbl.setStyleSheet("color: #949EAE;")
+        outer.addWidget(map_lbl)
 
-        # Bottom Split: Recent Matches (LRUCache + JSON) & Quick Search (Trie)
-        lower_row = QHBoxLayout()
-        lower_row.setSpacing(18)
+        map_grid = QGridLayout()
+        map_grid.setSpacing(10)
+        for idx, (m_key, m_disp) in enumerate(_MENU_FEATURED_MAPS):
+            card = _MapThumbnailCard(m_key, m_disp, self.open_tactic_board, screen)
+            map_grid.addWidget(card, 0, idx)
+            map_grid.setColumnStretch(idx, 1)
+        outer.addLayout(map_grid)
 
-        # Recent Matches Panel
+        # Bottom Split: Recent Matches (with map radar thumbnail icons) & Compact Trie Quick Search
+        lower = QHBoxLayout()
+        lower.setSpacing(16)
+
         recent_card = QFrame(screen)
         recent_card.setObjectName("MenuCard")
         rc = QVBoxLayout(recent_card)
         rc.setContentsMargins(16, 14, 16, 14)
         rc.setSpacing(8)
-        r_hdr = QLabel("RECENT .DEM MATCHES (LRUCache + History)")
-        r_hdr.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
-        r_hdr.setStyleSheet("color: #00E5FF; border: none; background: transparent;")
+        r_hdr = QLabel("Recent Matches")
+        r_hdr.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
+        r_hdr.setStyleSheet("color: #EDF0F5; background: transparent; border: none;")
         self.list_recent = QListWidget()
+        self.list_recent.setIconSize(QSize(32, 32))
         self.list_recent.itemClicked.connect(self._on_recent_item_clicked)
         rc.addWidget(r_hdr)
         rc.addWidget(self.list_recent, stretch=1)
-        lower_row.addWidget(recent_card, stretch=3)
 
-        # Quick Search Panel (Trie-backed)
         search_card = QFrame(screen)
         search_card.setObjectName("MenuCard")
         sc = QVBoxLayout(search_card)
         sc.setContentsMargins(16, 14, 16, 14)
         sc.setSpacing(8)
-        s_hdr = QLabel("QUICK SEARCH (ZOULLES Trie)")
-        s_hdr.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
-        s_hdr.setStyleSheet("color: #FFB300; border: none; background: transparent;")
+        s_hdr = QLabel("Quick Search")
+        s_hdr.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
+        s_hdr.setStyleSheet("color: #EDF0F5; background: transparent; border: none;")
         self.input_quick_search = QLineEdit()
-        self.input_quick_search.setPlaceholderText("Filter maps or recent demos (e.g. dust, ancient, mirage)...")
+        self.input_quick_search.setPlaceholderText("Search maps or recent demos...")
         self.input_quick_search.textChanged.connect(self._on_quick_search_changed)
         self.list_search_results = QListWidget()
         self.list_search_results.itemClicked.connect(self._on_search_result_clicked)
         sc.addWidget(s_hdr)
         sc.addWidget(self.input_quick_search)
         sc.addWidget(self.list_search_results, stretch=1)
-        lower_row.addWidget(search_card, stretch=2)
 
-        outer.addLayout(lower_row, stretch=1)
+        lower.addWidget(recent_card, stretch=3)
+        lower.addWidget(search_card, stretch=2)
+        outer.addLayout(lower, stretch=1)
         return screen
 
     # ------------------------------------------------------------------
-    # Screen 1: HLTV 2D Replay & Analysis Workspace
+    # Screen 1: Clean HLTV 2D Replay Workspace
     # ------------------------------------------------------------------
 
     def _build_replay_workspace_screen(self) -> QWidget:
-        """Build Screen 1 - Full HLTV 2D Replay + Right Drawer + Bottom Timeline."""
         screen = QWidget(self)
         outer = QVBoxLayout(screen)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # Top Replay Command Bar
+        # Clean Minimal Icon Top Bar
         top_bar = QFrame(screen)
         top_bar.setObjectName("TopBar")
-        top_bar.setFixedHeight(50)
+        top_bar.setFixedHeight(46)
         tl = QHBoxLayout(top_bar)
         tl.setContentsMargins(10, 6, 10, 6)
-        tl.setSpacing(7)
+        tl.setSpacing(6)
 
-        self.btn_close_demo = QPushButton("Close Demo / Menu")
-        self.btn_close_demo.setObjectName("DangerBtn")
+        self.btn_close_demo = QPushButton("Menu")
+        self.btn_close_demo.setIcon(make_vector_icon("home", size=16))
+        self.btn_close_demo.setToolTip("Close Demo & Return to Main Menu (Ctrl+W)")
         self.btn_close_demo.clicked.connect(self.close_current_demo)
         tl.addWidget(self.btn_close_demo)
 
-        self.btn_open_demo = QPushButton("Open .DEM")
+        self.btn_open_demo = QPushButton("Open")
+        self.btn_open_demo.setIcon(make_vector_icon("folder", size=16))
+        self.btn_open_demo.setToolTip("Open Another .DEM Replay (Ctrl+O)")
         self.btn_open_demo.clicked.connect(self._on_open_demo_clicked)
-        self.btn_ai_coach = QPushButton("AI Coach")
-        self.btn_ai_coach.setObjectName("AccentT")
-        self.btn_ai_coach.clicked.connect(lambda: self.bus.sig_ai_analysis_requested.emit())
-        self.btn_scan_mistakes = QPushButton("Mistakes")
-        self.btn_scan_mistakes.clicked.connect(self._run_mistake_scan)
-        self.btn_sound_radius = QPushButton("Sound Ring")
-        self.btn_sound_radius.setCheckable(True)
-        self.btn_sound_radius.clicked.connect(self._toggle_global_sound_radius)
-        self.btn_heatmap = QPushButton("Heatmap")
-        self.btn_heatmap.setCheckable(True)
-        self.btn_heatmap.clicked.connect(self._toggle_heatmap_quick)
-        self.btn_graph_xray = QPushButton("Graph X-Ray")
-        self.btn_graph_xray.setCheckable(True)
-        self.btn_graph_xray.clicked.connect(self._toggle_debug_graph)
-        self.btn_scoreboard = QPushButton("Scoreboard [Tab]")
-        self.btn_scoreboard.clicked.connect(self._toggle_scoreboard_modal)
-        self.btn_freeze_tactic = QPushButton("Send to Tactic Board")
-        self.btn_freeze_tactic.setObjectName("AccentT")
+        tl.addWidget(self.btn_open_demo)
+
+        tl.addWidget(InteractiveTacticBoardWidget._make_vsep())
+
+        self.btn_ai_coach = self._make_replay_tool_btn("ai", "AI Coach (A)", False, lambda: self.bus.sig_ai_analysis_requested.emit())
+        self.btn_scan_mistakes = self._make_replay_tool_btn("warning", "Mistake Scanner", False, self._run_mistake_scan)
+        self.btn_sound_radius = self._make_replay_tool_btn("sound", "Global Sound Radius (S)", True, self._toggle_global_sound_radius)
+        self.btn_heatmap = self._make_replay_tool_btn("heatmap", "Personal Heatmap (H)", True, self._toggle_heatmap_quick)
+        self.btn_graph_xray = self._make_replay_tool_btn("graph", "Tactical Graph Overlay (G)", True, self._toggle_debug_graph)
+        self.btn_scoreboard = self._make_replay_tool_btn("scoreboard", "Scoreboard (Tab)", False, self._toggle_scoreboard_modal)
+        self.btn_freeze_tactic = QPushButton("Send to Board")
+        self.btn_freeze_tactic.setIcon(make_vector_icon("send_board", size=15))
+        self.btn_freeze_tactic.setToolTip("Send Current Tick (Players, Utilities & C4) to Tactic Board")
         self.btn_freeze_tactic.clicked.connect(self._send_current_tick_to_tactic_board)
 
-        for btn in (
-            self.btn_open_demo,
-            self.btn_ai_coach,
-            self.btn_scan_mistakes,
-            self.btn_sound_radius,
-            self.btn_heatmap,
-            self.btn_graph_xray,
-            self.btn_scoreboard,
-            self.btn_freeze_tactic,
+        for w in (
+            self.btn_ai_coach, self.btn_scan_mistakes, self.btn_sound_radius,
+            self.btn_heatmap, self.btn_graph_xray, self.btn_scoreboard, self.btn_freeze_tactic,
         ):
-            tl.addWidget(btn)
+            tl.addWidget(w)
 
         tl.addStretch(1)
-        self.lbl_replay_source = QLabel("NO DEMO")
-        self.lbl_replay_source.setFont(QFont("Consolas", 9, QFont.Weight.Bold))
-        self.lbl_replay_source.setStyleSheet(
-            "background-color: #112A36; color: #00E5FF; border: 1px solid #00E5FF; "
-            "border-radius: 5px; padding: 4px 8px;"
-        )
+
+        self.lbl_replay_source = QLabel("")
+        self.lbl_replay_source.setFont(QFont("Consolas", 9))
+        self.lbl_replay_source.setStyleSheet("color: #949EAE; background: transparent; border: none; padding: 0 8px;")
         tl.addWidget(self.lbl_replay_source)
+
+        self.btn_toggle_drawer = self._make_replay_tool_btn("sidebar", "Toggle Inspector Sidebar", True, self._toggle_right_drawer)
+        self.btn_toggle_drawer.setChecked(True)
+        self.btn_fullscreen = self._make_replay_tool_btn("fullscreen", "Toggle Fullscreen (F11)", False, self.toggle_fullscreen)
+        self.btn_help_keys = self._make_replay_tool_btn("keyboard", "Keyboard Shortcuts (F1)", False, self.show_shortcuts_dialog)
+        tl.addWidget(self.btn_toggle_drawer)
+        tl.addWidget(self.btn_fullscreen)
+        tl.addWidget(self.btn_help_keys)
         outer.addWidget(top_bar)
 
-        # Replay Progress Strip (when loading another demo from inside Screen 1)
         self.replay_progress_bar = QProgressBar(screen)
         self.replay_progress_bar.setFixedHeight(16)
         self.replay_progress_bar.hide()
         outer.addWidget(self.replay_progress_bar)
 
-        # Middle Body: Center MapCanvas + Right Tactical Drawer
+        # Center MapCanvas + Collapsible Right Drawer
         body = QWidget(screen)
         bl = QHBoxLayout(body)
         bl.setContentsMargins(0, 0, 0, 0)
@@ -1784,14 +2563,28 @@ class CS2StratLabWindow(QMainWindow):
         bl.addWidget(self.right_drawer, stretch=0)
         outer.addWidget(body, stretch=1)
 
-        # Bottom Playback Timeline Bar (with scrollable Round Selector R1..R30)
         outer.addWidget(self._build_bottom_timeline_bar(screen))
         return screen
 
+    @staticmethod
+    def _make_replay_tool_btn(icon_name: str, tooltip: str, checkable: bool, slot: Callable[[], Any]) -> QToolButton:
+        btn = QToolButton()
+        btn.setCheckable(checkable)
+        btn.setFixedSize(34, 30)
+        btn.setIcon(make_toggle_icon(icon_name, size=17) if checkable else make_vector_icon(icon_name, size=17))
+        btn.setIconSize(QSize(17, 17))
+        btn.setToolTip(tooltip)
+        btn.clicked.connect(slot)
+        return btn
+
+    def _toggle_right_drawer(self) -> None:
+        visible = self.btn_toggle_drawer.isChecked()
+        self.right_drawer.setVisible(visible)
+        QTimer.singleShot(0, self._reposition_killfeed)
+
     def _build_right_drawer(self, parent: QWidget) -> QTabWidget:
-        """Build 355px right tactical drawer: Inspector, AI Coach, Mistakes, Economy, System."""
         tabs = QTabWidget(parent)
-        tabs.setFixedWidth(355)
+        tabs.setFixedWidth(335)
         tabs.addTab(self._build_inspector_tab(), "Inspector")
         tabs.addTab(self._build_ai_coach_tab(), "AI Coach")
         tabs.addTab(self._build_mistakes_tab(), "Mistakes")
@@ -1800,7 +2593,6 @@ class CS2StratLabWindow(QMainWindow):
         return tabs
 
     def _build_inspector_tab(self) -> QWidget:
-        """Mount BERO PinInspectorDrawer if available, else build fallback inspector."""
         bero_drawer_cls = self.bridge.get_symbol("PinInspectorDrawer")
         if bero_drawer_cls is not None:
             try:
@@ -1811,15 +2603,11 @@ class CS2StratLabWindow(QMainWindow):
             except Exception:
                 pass
         self._bero_inspector = None
-        container = QWidget()
-        layout = QVBoxLayout(container)
-        self.lbl_pin_header = QLabel("NO PLAYER PINNED")
-        self.lbl_pin_stats = QLabel("Left-click any player on the map to inspect telemetry.")
-        self.lbl_pin_stats.setWordWrap(True)
-        layout.addWidget(self.lbl_pin_header)
-        layout.addWidget(self.lbl_pin_stats)
+        w = QWidget()
+        layout = QVBoxLayout(w)
+        layout.addWidget(QLabel("Left-click a player to inspect."))
         layout.addStretch(1)
-        return container
+        return w
 
     def _build_ai_coach_tab(self) -> QWidget:
         container = QWidget()
@@ -1827,34 +2615,33 @@ class CS2StratLabWindow(QMainWindow):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
 
-        ctrl_row = QHBoxLayout()
+        ctrl = QHBoxLayout()
         self.combo_ai_side = QComboBox()
         self.combo_ai_side.addItems(["AUTO", "T", "CT"])
         self.btn_analyze_now = QPushButton("Analyze Tick")
-        self.btn_analyze_now.setObjectName("AccentT")
+        self.btn_analyze_now.setObjectName("PrimaryBtn")
         self.btn_analyze_now.clicked.connect(lambda: self.bus.sig_ai_analysis_requested.emit())
         self.btn_clear_ai = QPushButton("Clear")
         self.btn_clear_ai.clicked.connect(self._clear_ai_overlay)
-        ctrl_row.addWidget(self.combo_ai_side)
-        ctrl_row.addWidget(self.btn_analyze_now, stretch=1)
-        ctrl_row.addWidget(self.btn_clear_ai)
-        layout.addLayout(ctrl_row)
+        ctrl.addWidget(self.combo_ai_side)
+        ctrl.addWidget(self.btn_analyze_now, stretch=1)
+        ctrl.addWidget(self.btn_clear_ai)
+        layout.addLayout(ctrl)
 
-        self.lbl_ai_call = QLabel("READY FOR MACRO ANALYSIS")
-        self.lbl_ai_call.setFont(QFont("Consolas", 11, QFont.Weight.Bold))
+        self.lbl_ai_call = QLabel("Ready for Macro Analysis")
+        self.lbl_ai_call.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
         self.lbl_ai_call.setWordWrap(True)
-        self.lbl_ai_call.setStyleSheet("color: #00E676;")
         layout.addWidget(self.lbl_ai_call)
 
         self.lbl_ai_clusters = QLabel("Formation: --")
         self.lbl_ai_clusters.setFont(QFont("Consolas", 9))
-        self.lbl_ai_clusters.setStyleSheet("color: #FFB300;")
+        self.lbl_ai_clusters.setStyleSheet("color: #949EAE;")
         layout.addWidget(self.lbl_ai_clusters)
 
-        self.lbl_ai_rationale = QLabel("Press [Analyze Tick] or key [A] to run dynamic BFS/Dijkstra/A* coaching.")
+        self.lbl_ai_rationale = QLabel("Press Analyze Tick or key A to run BFS/Dijkstra/A* coaching.")
         self.lbl_ai_rationale.setWordWrap(True)
         self.lbl_ai_rationale.setStyleSheet(
-            "background-color: #0D1117; border: 1px solid #21262D; border-radius: 6px; padding: 10px; font-size: 11px;"
+            "background-color: #181C25; border: 1px solid #242A36; border-radius: 6px; padding: 10px; color: #949EAE;"
         )
         layout.addWidget(self.lbl_ai_rationale)
 
@@ -1867,16 +2654,14 @@ class CS2StratLabWindow(QMainWindow):
         layout = QVBoxLayout(container)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(8)
-
-        top_row = QHBoxLayout()
-        self.lbl_mistakes_count = QLabel("MISTAKES DETECTED: 0")
+        top = QHBoxLayout()
+        self.lbl_mistakes_count = QLabel("Incidents: 0")
         self.lbl_mistakes_count.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
-        self.lbl_mistakes_count.setStyleSheet("color: #FFB300;")
         btn_rescan = QPushButton("Rescan")
         btn_rescan.clicked.connect(self._run_mistake_scan)
-        top_row.addWidget(self.lbl_mistakes_count, stretch=1)
-        top_row.addWidget(btn_rescan)
-        layout.addLayout(top_row)
+        top.addWidget(self.lbl_mistakes_count, stretch=1)
+        top.addWidget(btn_rescan)
+        layout.addLayout(top)
 
         self.list_mistakes = QListWidget()
         self.list_mistakes.itemClicked.connect(self._on_mistake_item_clicked)
@@ -1884,28 +2669,25 @@ class CS2StratLabWindow(QMainWindow):
         return container
 
     def _build_economy_tab(self) -> QWidget:
-        """Build ZOULLES EconomyAdvisor live team economy panel."""
         container = QWidget()
         layout = QVBoxLayout(container)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
-
-        hdr = QLabel("LIVE ECONOMY ADVISOR (AVLTree)")
-        hdr.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
-        hdr.setStyleSheet("color: #00E5FF;")
+        hdr = QLabel("Team Economy Advisor")
+        hdr.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
         layout.addWidget(hdr)
 
-        self.lbl_econ_t = QLabel("T Economy: Waiting for match frame...")
+        self.lbl_econ_t = QLabel("T Economy: Waiting for frame...")
         self.lbl_econ_t.setFont(QFont("Consolas", 9))
         self.lbl_econ_t.setWordWrap(True)
         self.lbl_econ_t.setStyleSheet(
-            "background-color: #0D1117; border: 1px solid #6B4E00; border-radius: 6px; padding: 10px; color: #FFB300;"
+            "background-color: #181C25; border: 1px solid #242A36; border-left: 3px solid #D49B38; border-radius: 6px; padding: 10px;"
         )
-        self.lbl_econ_ct = QLabel("CT Economy: Waiting for match frame...")
+        self.lbl_econ_ct = QLabel("CT Economy: Waiting for frame...")
         self.lbl_econ_ct.setFont(QFont("Consolas", 9))
         self.lbl_econ_ct.setWordWrap(True)
         self.lbl_econ_ct.setStyleSheet(
-            "background-color: #0D1117; border: 1px solid #0E3A4A; border-radius: 6px; padding: 10px; color: #00E5FF;"
+            "background-color: #181C25; border: 1px solid #242A36; border-left: 3px solid #5390D9; border-radius: 6px; padding: 10px;"
         )
         layout.addWidget(self.lbl_econ_t)
         layout.addWidget(self.lbl_econ_ct)
@@ -1916,70 +2698,56 @@ class CS2StratLabWindow(QMainWindow):
         container = QWidget()
         layout = QVBoxLayout(container)
         layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(8)
-
-        title = QLabel("SAFE MODULE BRIDGE MATRIX")
-        title.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
-        title.setStyleSheet("color: #00E5FF;")
-        layout.addWidget(title)
+        layout.setSpacing(6)
+        hdr = QLabel("Module Bridge Status")
+        hdr.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
+        layout.addWidget(hdr)
 
         for mod_name, is_live in self.bridge.module_status().items():
-            row_frame = QFrame()
-            row_frame.setStyleSheet(
-                "QFrame { background-color: #0D1117; border: 1px solid #21262D; border-radius: 6px; }"
-            )
-            rl = QHBoxLayout(row_frame)
+            row = QFrame()
+            row.setStyleSheet("QFrame { background-color: #181C25; border: 1px solid #242A36; border-radius: 6px; }")
+            rl = QHBoxLayout(row)
             rl.setContentsMargins(10, 7, 10, 7)
             ln = QLabel(mod_name)
-            ln.setFont(QFont("Consolas", 9))
+            ln.setFont(QFont("Consolas", 8))
             ln.setWordWrap(True)
+            ln.setStyleSheet("border: none; background: transparent;")
             ls = QLabel("LIVE" if is_live else "FALLBACK")
-            ls.setFont(QFont("Consolas", 9, QFont.Weight.Bold))
-            ls.setStyleSheet("color: #00E676; border: none;" if is_live else "color: #FFB300; border: none;")
+            ls.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
+            ls.setStyleSheet(
+                "color: #3BA56B; border: none; background: transparent;"
+                if is_live else "color: #D49B38; border: none; background: transparent;"
+            )
             rl.addWidget(ln, stretch=1)
             rl.addWidget(ls)
-            layout.addWidget(row_frame)
-
-        hotkeys = QLabel(
-            "HOTKEYS:\n"
-            "  [Space]      Play / Pause\n"
-            "  [Left/Right] Step Frame\n"
-            "  [Tab]        Scoreboard Modal\n"
-            "  [A]          Run AI Coach\n"
-            "  [G]          Graph X-Ray\n"
-            "  [S]          Global Sound Ring\n"
-            "  [R]          Reset Camera\n"
-            "  [F]          Toggle Split Floor"
-        )
-        hotkeys.setFont(QFont("Consolas", 9))
-        hotkeys.setStyleSheet(
-            "background-color: #0D1117; border: 1px solid #21262D; border-radius: 6px; padding: 10px; color: #8B949E;"
-        )
-        layout.addWidget(hotkeys)
+            layout.addWidget(row)
         layout.addStretch(1)
         return container
 
     def _build_bottom_timeline_bar(self, parent: QWidget) -> QWidget:
-        """Build complete replay transport bar with Play/Pause, 0.5x-4x speed, scrubber, and round jump."""
         bar = QFrame(parent)
         bar.setObjectName("TimelineBar")
-        bar.setFixedHeight(86)
+        bar.setFixedHeight(80)
         outer = QVBoxLayout(bar)
         outer.setContentsMargins(12, 6, 12, 6)
-        outer.setSpacing(6)
+        outer.setSpacing(5)
 
-        # Row 1: Play/Pause, Speed, Scrubber, Readout
         row1 = QHBoxLayout()
-        row1.setSpacing(10)
-        self.btn_play_pause = QPushButton("Play")
-        self.btn_play_pause.setFixedWidth(74)
-        self.btn_play_pause.clicked.connect(self.toggle_playback)
+        row1.setSpacing(6)
+
+        self.btn_step_back = self._make_replay_tool_btn("step_back", "Step Back 1 Frame (Left)", False, lambda: self.step_frame(-1))
+        self.btn_play_pause = self._make_replay_tool_btn("play", "Play / Pause (Space)", False, self.toggle_playback)
+        self.btn_step_fwd = self._make_replay_tool_btn("step_forward", "Step Forward 1 Frame (Right)", False, lambda: self.step_frame(1))
+        row1.addWidget(self.btn_step_back)
         row1.addWidget(self.btn_play_pause)
+        row1.addWidget(self.btn_step_fwd)
 
         self.combo_speed = QComboBox()
-        self.combo_speed.addItems(["0.5x", "1.0x", "2.0x", "4.0x"])
-        self.combo_speed.setCurrentText("1.0x")
-        self.combo_speed.currentTextChanged.connect(self._on_speed_changed)
+        for sp in _PLAYBACK_SPEEDS:
+            self.combo_speed.addItem(f"{sp:g}x", sp)
+        self.combo_speed.setCurrentIndex(2)  # 1x
+        self.combo_speed.setToolTip("Playback Speed ([ / ])")
+        self.combo_speed.currentIndexChanged.connect(self._on_speed_combo_changed)
         row1.addWidget(self.combo_speed)
 
         self.slider_tick = QSlider(Qt.Orientation.Horizontal)
@@ -1989,20 +2757,19 @@ class CS2StratLabWindow(QMainWindow):
         row1.addWidget(self.slider_tick, stretch=1)
 
         self.lbl_tick_readout = QLabel("TICK 0 | 00:00 | R1")
-        self.lbl_tick_readout.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
-        self.lbl_tick_readout.setStyleSheet("color: #E6EDF3; border: none; background: transparent;")
+        self.lbl_tick_readout.setFont(QFont("Consolas", 9, QFont.Weight.DemiBold))
+        self.lbl_tick_readout.setStyleSheet("color: #949EAE; border: none; background: transparent;")
         row1.addWidget(self.lbl_tick_readout)
         outer.addLayout(row1)
 
-        # Row 2: Scrollable Round Jump Strip (R1..R30)
         scroll = QScrollArea(bar)
         scroll.setWidgetResizable(True)
-        scroll.setFixedHeight(32)
+        scroll.setFixedHeight(28)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-
         self.round_jump_container = QWidget()
+        self.round_jump_container.setStyleSheet("background: transparent;")
         self.round_jump_layout = QHBoxLayout(self.round_jump_container)
         self.round_jump_layout.setContentsMargins(0, 0, 0, 0)
         self.round_jump_layout.setSpacing(4)
@@ -2011,7 +2778,6 @@ class CS2StratLabWindow(QMainWindow):
         return bar
 
     def _mount_teammate_overlays(self) -> None:
-        """Mount BERO ToastManager, floating KillfeedWidget, and TabScoreboardModal."""
         toast_cls = self.bridge.get_symbol("ToastManager")
         self._bero_toast_manager: Any = None
         if toast_cls is not None:
@@ -2023,10 +2789,10 @@ class CS2StratLabWindow(QMainWindow):
         if killfeed_cls is not None:
             with contextlib.suppress(Exception):
                 self.killfeed_widget = killfeed_cls(parent=self.map_canvas, max_rows=5, auto_expire_sec=5.0)
-                self.killfeed_widget.setFixedWidth(290)
+                self.killfeed_widget.setFixedWidth(285)
                 self.killfeed_widget.setStyleSheet(
-                    "QFrame#KillfeedWidget { background-color: rgba(13, 17, 23, 195); "
-                    "border: 1px solid #2A3444; border-radius: 8px; }"
+                    "QFrame#KillfeedWidget { background-color: rgba(18, 21, 28, 215); "
+                    "border: 1px solid #242A36; border-radius: 7px; }"
                 )
                 self.killfeed_widget.show()
                 self.map_canvas.installEventFilter(self)
@@ -2038,7 +2804,7 @@ class CS2StratLabWindow(QMainWindow):
                 self.scoreboard_modal = sb_modal_cls(self)
 
     # ------------------------------------------------------------------
-    # Signals, Shortcuts, Recent History & Trie Quick Search
+    # Unified Conflict-Free Desktop Keyboard Shortcuts
     # ------------------------------------------------------------------
 
     def _connect_signals(self) -> None:
@@ -2059,22 +2825,163 @@ class CS2StratLabWindow(QMainWindow):
             self.ingest_service.sig_progress.connect(self._on_ingest_progress)
             self.ingest_service.sig_failed.connect(self._on_ingest_failed)
 
-    def _setup_shortcuts(self) -> None:
-        QShortcut(QKeySequence(Qt.Key.Key_Space), self).activated.connect(self.toggle_playback)
-        QShortcut(QKeySequence(Qt.Key.Key_Left), self).activated.connect(lambda: self.step_frame(-1))
-        QShortcut(QKeySequence(Qt.Key.Key_Right), self).activated.connect(lambda: self.step_frame(1))
-        QShortcut(QKeySequence(Qt.Key.Key_Tab), self).activated.connect(self._toggle_scoreboard_modal)
-        QShortcut(QKeySequence("A"), self).activated.connect(lambda: self.bus.sig_ai_analysis_requested.emit())
-        QShortcut(QKeySequence("G"), self).activated.connect(self._toggle_debug_graph)
-        QShortcut(QKeySequence("S"), self).activated.connect(self._toggle_global_sound_radius)
-        QShortcut(QKeySequence("R"), self).activated.connect(self.map_canvas.reset_view)
-        QShortcut(QKeySequence("F"), self).activated.connect(self._toggle_split_floor)
-
-    def eventFilter(self, watched: Any, event: Any) -> bool:
-        """Keep floating KillfeedWidget anchored top-right whenever MapCanvas resizes."""
-        if watched is getattr(self, "map_canvas", None) and event.type() == event.Type.Resize:
+    def eventFilter(self, watched: Any, event: QEvent) -> bool:
+        """Handle Killfeed resize anchoring and context-aware conflict-free desktop shortcuts."""
+        if watched is getattr(self, "map_canvas", None) and event.type() == QEvent.Type.Resize:
             self._reposition_killfeed()
-        return super().eventFilter(watched, event)
+            return False
+
+        if event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
+            # Ignore shortcuts when a modal dialog (other than main window) is active
+            active_win = QApplication.activeWindow()
+            if active_win is not None and active_win is not self:
+                return False
+
+            focus_w = QApplication.focusWidget()
+            is_text_input = isinstance(focus_w, (QLineEdit, QTextEdit, QPlainTextEdit))
+            key = event.key()
+            mods = event.modifiers()
+            ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+            shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+
+            # Global modifier shortcuts (always active)
+            if ctrl and key == Qt.Key.Key_O:
+                self._on_open_demo_clicked()
+                return True
+            if ctrl and key == Qt.Key.Key_W:
+                if self.stack.currentIndex() == self.SCREEN_REPLAY:
+                    self.close_current_demo()
+                elif self.stack.currentIndex() == self.SCREEN_TACTIC_BOARD:
+                    self.return_to_main_menu()
+                return True
+            if key == Qt.Key.Key_F11:
+                self.toggle_fullscreen()
+                return True
+            if key == Qt.Key.Key_F1 or (not is_text_input and key == Qt.Key.Key_Question):
+                self.show_shortcuts_dialog()
+                return True
+            if key == Qt.Key.Key_Escape:
+                if is_text_input and focus_w is not None:
+                    focus_w.clearFocus()
+                    return True
+                if self.scoreboard_modal is not None and self.scoreboard_modal.isVisible():
+                    self.scoreboard_modal.hide()
+                    return True
+                if self.stack.currentIndex() == self.SCREEN_TACTIC_BOARD:
+                    self.tactic_screen.cancel_current_action()
+                    return True
+                if self.stack.currentIndex() == self.SCREEN_REPLAY and self.pinned_player is not None:
+                    self.bus.sig_player_unpinned.emit()
+                    return True
+                return False
+
+            # NEVER intercept single-key shortcuts while typing in text inputs
+            if is_text_input:
+                return False
+
+            screen_idx = self.stack.currentIndex()
+
+            # Camera zoom & reset shortcuts (Replay & Tactic Board)
+            if screen_idx in (self.SCREEN_REPLAY, self.SCREEN_TACTIC_BOARD):
+                active_canvas = self.map_canvas if screen_idx == self.SCREEN_REPLAY else self.tactic_screen.canvas
+                if not ctrl and key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+                    active_canvas.zoom_in()
+                    return True
+                if not ctrl and key == Qt.Key.Key_Minus:
+                    active_canvas.zoom_out()
+                    return True
+                if not ctrl and key in (Qt.Key.Key_0, Qt.Key.Key_R):
+                    active_canvas.reset_view()
+                    return True
+
+            # Screen 1: Replay Mode Shortcuts
+            if screen_idx == self.SCREEN_REPLAY:
+                if key == Qt.Key.Key_Space and not ctrl:
+                    self.toggle_playback()
+                    return True
+                if key == Qt.Key.Key_Left:
+                    self.jump_seconds(-5.0) if shift else self.step_frame(-1)
+                    return True
+                if key == Qt.Key.Key_Right:
+                    self.jump_seconds(5.0) if shift else self.step_frame(1)
+                    return True
+                if key == Qt.Key.Key_BracketLeft:
+                    self.adjust_playback_speed(-1)
+                    return True
+                if key == Qt.Key.Key_BracketRight:
+                    self.adjust_playback_speed(1)
+                    return True
+                if key == Qt.Key.Key_Tab:
+                    self._toggle_scoreboard_modal()
+                    return True
+                if not ctrl and key == Qt.Key.Key_F:
+                    self._toggle_split_floor()
+                    return True
+                if not ctrl and key == Qt.Key.Key_A:
+                    self.bus.sig_ai_analysis_requested.emit()
+                    return True
+                if not ctrl and key == Qt.Key.Key_G:
+                    self._toggle_debug_graph()
+                    return True
+                if not ctrl and key == Qt.Key.Key_H:
+                    self._toggle_heatmap_quick()
+                    return True
+                if not ctrl and key == Qt.Key.Key_S:
+                    self._toggle_global_sound_radius()
+                    return True
+
+            # Screen 2: Tactic Board Shortcuts
+            elif screen_idx == self.SCREEN_TACTIC_BOARD:
+                if ctrl and shift and key == Qt.Key.Key_Z:
+                    self.tactic_screen.redo_action()
+                    return True
+                if ctrl and key == Qt.Key.Key_Z:
+                    self.tactic_screen.undo_action()
+                    return True
+                if ctrl and key == Qt.Key.Key_Y:
+                    self.tactic_screen.redo_action()
+                    return True
+                if ctrl and key == Qt.Key.Key_D:
+                    self.tactic_screen.duplicate_selected()
+                    return True
+                if ctrl and key == Qt.Key.Key_S:
+                    self.tactic_screen.export_share_code_dialog()
+                    return True
+                if key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+                    self.tactic_screen.delete_selected()
+                    return True
+                if not ctrl:
+                    tool_hotkey_map = {
+                        Qt.Key.Key_V: "SELECT", Qt.Key.Key_1: "SELECT",
+                        Qt.Key.Key_P: "PEN", Qt.Key.Key_2: "PEN",
+                        Qt.Key.Key_A: "ARROW", Qt.Key.Key_3: "ARROW",
+                        Qt.Key.Key_L: "LINE", Qt.Key.Key_4: "LINE",
+                        Qt.Key.Key_5: "SMOKE",
+                        Qt.Key.Key_6: "MOLOTOV",
+                        Qt.Key.Key_7: "FLASH",
+                        Qt.Key.Key_8: "HE",
+                        Qt.Key.Key_9: "C4",
+                        Qt.Key.Key_T: "ADD_T",
+                        Qt.Key.Key_C: "ADD_CT",
+                        Qt.Key.Key_X: "TEXT",
+                        Qt.Key.Key_E: "ERASER",
+                    }
+                    if key in tool_hotkey_map:
+                        self.tactic_screen.set_active_tool(tool_hotkey_map[key])
+                        return True
+        return False
+
+    def toggle_fullscreen(self) -> None:
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+
+    def show_shortcuts_dialog(self) -> None:
+        if self._shortcuts_dialog is None:
+            self._shortcuts_dialog = _ShortcutsReferenceDialog(self)
+        self._shortcuts_dialog.show()
+        self._shortcuts_dialog.raise_()
 
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)
@@ -2084,8 +2991,11 @@ class CS2StratLabWindow(QMainWindow):
 
     def _reposition_killfeed(self) -> None:
         if getattr(self, "killfeed_widget", None) is not None and hasattr(self, "map_canvas"):
-            w = self.killfeed_widget.width()
-            self.killfeed_widget.move(max(12, self.map_canvas.width() - w - 14), 14)
+            self.killfeed_widget.move(max(12, self.map_canvas.width() - self.killfeed_widget.width() - 14), 14)
+
+    # ------------------------------------------------------------------
+    # Recent Matches (with Map Thumbnails) & Trie Search
+    # ------------------------------------------------------------------
 
     def _load_recent_demos_history(self) -> None:
         self._recent_entries = []
@@ -2099,7 +3009,7 @@ class CS2StratLabWindow(QMainWindow):
                                 {
                                     "path": str(item["path"]),
                                     "name": str(item.get("name", Path(item["path"]).name)),
-                                    "map_name": str(item.get("map_name", "unknown")),
+                                    "map_name": str(item.get("map_name", "de_mirage")),
                                 }
                             )
         self._refresh_recent_list_ui()
@@ -2124,12 +3034,14 @@ class CS2StratLabWindow(QMainWindow):
     def _refresh_recent_list_ui(self) -> None:
         self.list_recent.clear()
         if not self._recent_entries:
-            empty = QListWidgetItem("No recent .dem files yet. Click [Open .DEM Replay] to load a match.")
+            empty = QListWidgetItem("No recent replays yet. Press Ctrl+O or click Open .DEM File.")
             empty.setFlags(Qt.ItemFlag.NoItemFlags)
             self.list_recent.addItem(empty)
             return
         for entry in self._recent_entries:
-            item = QListWidgetItem(f"[{entry['map_name'].upper()}]  {entry['name']}\n  {entry['path']}")
+            thumb_pm = _load_radar_thumbnail_pixmap(entry["map_name"], 36, 36)
+            item = QListWidgetItem(QIcon(thumb_pm), f"{entry['name']}  ({entry['map_name']})")
+            item.setToolTip(entry["path"])
             item.setData(Qt.ItemDataRole.UserRole, entry)
             self.list_recent.addItem(item)
 
@@ -2140,36 +3052,33 @@ class CS2StratLabWindow(QMainWindow):
         self.search_trie = trie_cls()
         self._search_catalog: dict[str, dict[str, str]] = {}
         for map_key, display in _COMPETITIVE_MAPS:
+            meta = {"kind": "map", "map_name": map_key, "label": f"Tactic Board  -  {display} ({map_key})"}
             for alias in (map_key, display.lower()):
-                self.search_trie.insert(alias, {"kind": "map", "map_name": map_key, "label": f"Tactic Board: {display} ({map_key})"})
-                self._search_catalog[alias] = {"kind": "map", "map_name": map_key, "label": f"Tactic Board: {display} ({map_key})"}
+                self.search_trie.insert(alias, meta)
+                self._search_catalog[alias] = meta
         for entry in self._recent_entries:
-            key = entry["name"].lower()
-            self.search_trie.insert(key, {"kind": "demo", "path": entry["path"], "label": f"Replay: {entry['name']} [{entry['map_name']}]"})
-            self._search_catalog[key] = {"kind": "demo", "path": entry["path"], "label": f"Replay: {entry['name']} [{entry['map_name']}]"}
+            meta = {"kind": "demo", "path": entry["path"], "label": f"Replay  -  {entry['name']} ({entry['map_name']})"}
+            self.search_trie.insert(entry["name"].lower(), meta)
+            self._search_catalog[entry["name"].lower()] = meta
         self._on_quick_search_changed(self.input_quick_search.text())
 
     def _on_quick_search_changed(self, text: str) -> None:
         self.list_search_results.clear()
         prefix = text.strip().lower()
         results: list[dict[str, str]] = []
-        seen_labels: set[str] = set()
+        seen: set[str] = set()
         if self.search_trie is not None and prefix:
-            matches = self.search_trie.autocomplete(prefix)
-            for match in matches:
-                if isinstance(match, tuple) and len(match) >= 2 and isinstance(match[1], dict):
-                    meta = match[1]
-                elif isinstance(match, dict):
-                    meta = match
-                else:
-                    meta = self._search_catalog.get(str(match), {})
+            for match in self.search_trie.autocomplete(prefix):
+                meta = match[1] if (isinstance(match, tuple) and len(match) >= 2 and isinstance(match[1], dict)) else (
+                    match if isinstance(match, dict) else self._search_catalog.get(str(match), {})
+                )
                 lbl = str(meta.get("label", ""))
-                if lbl and lbl not in seen_labels:
-                    seen_labels.add(lbl)
+                if lbl and lbl not in seen:
+                    seen.add(lbl)
                     results.append(meta)
         else:
             for map_key, display in _COMPETITIVE_MAPS:
-                results.append({"kind": "map", "map_name": map_key, "label": f"Tactic Board: {display} ({map_key})"})
+                results.append({"kind": "map", "map_name": map_key, "label": f"Tactic Board  -  {display} ({map_key})"})
         for meta in results[:10]:
             item = QListWidgetItem(meta["label"])
             item.setData(Qt.ItemDataRole.UserRole, meta)
@@ -2190,7 +3099,7 @@ class CS2StratLabWindow(QMainWindow):
             self.open_demo_file(str(entry["path"]), sync=False)
 
     # ------------------------------------------------------------------
-    # Screen Transitions: Open .DEM, Sandbox, Close Demo, Tactic Board
+    # Screen Transitions & Real Demo Loading
     # ------------------------------------------------------------------
 
     def _on_open_demo_clicked(self) -> None:
@@ -2200,18 +3109,14 @@ class CS2StratLabWindow(QMainWindow):
             str(Path.home() / "Desktop"),
             "CS2 Demo Files (*.dem);;All Files (*.*)",
         )
-        if not filepath:
-            return
-        self.open_demo_file(filepath, sync=False)
+        if filepath:
+            self.open_demo_file(filepath, sync=False)
 
     def open_demo_file(self, filepath: str, sync: bool = False) -> dict[str, Any] | None:
-        """Cleanly close any open demo, then parse a real .dem file without silent mock fallback."""
         if self.current_match is not None:
             self.close_current_demo(return_to_menu=False)
-
         if self.ingest_service is None:
-            msg = "DemoIngestService is unavailable; cannot parse .dem file."
-            self.bus.emit_toast("ERROR", msg)
+            self.bus.emit_toast("ERROR", "DemoIngestService unavailable.")
             return None
 
         self.menu_loading_box.show()
@@ -2237,10 +3142,11 @@ class CS2StratLabWindow(QMainWindow):
         self.bus.emit_toast("WARNING", "Demo loading cancelled.")
 
     def _on_ingest_progress(self, pct: int, message: str) -> None:
-        self.progress_bar.setValue(max(0, min(100, int(pct))))
+        p_val = max(0, min(100, int(pct)))
+        self.progress_bar.setValue(p_val)
         self.lbl_loading_status.setText(str(message))
-        self.replay_progress_bar.setValue(max(0, min(100, int(pct))))
-        self.replay_progress_bar.setFormat(f"{pct}% - {message}")
+        self.replay_progress_bar.setValue(p_val)
+        self.replay_progress_bar.setFormat(f"{p_val}% - {message}")
 
     def _on_ingest_failed(self, error_message: str) -> None:
         self.menu_loading_box.hide()
@@ -2250,19 +3156,15 @@ class CS2StratLabWindow(QMainWindow):
             QMessageBox.critical(self, "CS2 Demo Parse Error", str(error_message))
 
     def _load_mirage_simulation(self) -> None:
-        """Explicitly load the Built-In Mirage Sandbox (offline simulation)."""
         if self.current_match is not None:
             self.close_current_demo(return_to_menu=False)
-        payload = generate_mock_mirage_match()
-        self.bus.sig_demo_loaded.emit(payload)
-        self.bus.emit_toast("INFO", "Loaded Built-In Mirage Sandbox (offline simulation).")
+        self.bus.sig_demo_loaded.emit(generate_mock_mirage_match())
+        self.bus.emit_toast("INFO", "Loaded Mirage Demo Sandbox (offline simulation).")
 
     def close_current_demo(self, return_to_menu: bool = True) -> None:
-        """Stop playback, cancel workers, clear all replay state, and return to Screen 0."""
         self.is_playing = False
         self._playback_timer.stop()
-        if hasattr(self, "btn_play_pause"):
-            self.btn_play_pause.setText("Play")
+        self.btn_play_pause.setIcon(make_vector_icon("play", size=17))
 
         if self.ingest_service is not None and hasattr(self.ingest_service, "cancel_active_workers"):
             self.ingest_service.cancel_active_workers()
@@ -2274,8 +3176,8 @@ class CS2StratLabWindow(QMainWindow):
         self.frames = []
         self.sorted_ticks = []
         self.current_frame_idx = 0
+        self.playback_frame_pos = 0.0
         self.pinned_player = None
-        self.per_player_sound_ids.clear()
         self.detected_mistakes = []
         self.global_sound_enabled = False
         self.heatmap_enabled = False
@@ -2294,10 +3196,10 @@ class CS2StratLabWindow(QMainWindow):
             self.scoreboard_modal.hide()
 
         self.list_mistakes.clear()
-        self.lbl_mistakes_count.setText("MISTAKES DETECTED: 0")
+        self.lbl_mistakes_count.setText("Incidents: 0")
         self.list_ai_steps.clear()
-        self.lbl_ai_call.setText("READY FOR MACRO ANALYSIS")
-        self.lbl_replay_source.setText("NO DEMO")
+        self.lbl_ai_call.setText("Ready for Macro Analysis")
+        self.lbl_replay_source.setText("")
         self.btn_sound_radius.setChecked(False)
         self.btn_heatmap.setChecked(False)
         self.btn_graph_xray.setChecked(False)
@@ -2311,30 +3213,22 @@ class CS2StratLabWindow(QMainWindow):
             self.return_to_main_menu()
 
     def return_to_main_menu(self) -> None:
-        """Switch cleanly back to Screen 0 (Main Menu)."""
         self.tactic_screen.stop_playback()
         self.stack.setCurrentIndex(self.SCREEN_MAIN_MENU)
 
-    def _open_tactic_board_from_menu(self) -> None:
-        map_key = str(self.combo_menu_map.currentData() or "de_mirage")
-        self.open_tactic_board(map_key)
-
     def open_tactic_board(self, map_name: str = "de_mirage", seed_frame: dict[str, Any] | None = None) -> None:
-        """Open Screen 2 (Interactive Tactic Board) on the chosen map."""
         if self.is_playing:
             self.toggle_playback()
         self.tactic_screen.load_map(map_name, seed_frame=seed_frame)
         self.stack.setCurrentIndex(self.SCREEN_TACTIC_BOARD)
 
     def _send_current_tick_to_tactic_board(self) -> None:
-        """Freeze the active replay tick and load all 10 players directly into Tactic Board."""
         self.open_tactic_board(
             map_name=self.map_canvas.camera.map_name,
             seed_frame=self.map_canvas.current_frame,
         )
 
     def _load_graph_for_map(self, map_name: str) -> None:
-        """Load Mirage callout graph on de_mirage, or reset for geometric fallback on other maps."""
         self.map_graph = MapGraph()
         mir_path = _ROOT_DIR / "config" / "mir_callout_graph.json"
         if map_name.lower() == "de_mirage" and mir_path.is_file():
@@ -2343,11 +3237,10 @@ class CS2StratLabWindow(QMainWindow):
             self.ai_coach.map_graph = self.map_graph
 
     # ------------------------------------------------------------------
-    # Replay Loading & Playback Engine
+    # 60 FPS Continuous Interpolated Playback Engine
     # ------------------------------------------------------------------
 
     def _on_demo_loaded(self, payload: dict[str, Any]) -> None:
-        """Receive parsed MatchPayloadDict, switch to Screen 1, update map/graph/timeline."""
         if not isinstance(payload, dict) or not payload.get("frames"):
             return
 
@@ -2373,19 +3266,17 @@ class CS2StratLabWindow(QMainWindow):
         self.heatmap_enabled = False
         self.btn_heatmap.setChecked(False)
 
-        source_label = str(payload.get("source", "demoparser2")).upper()
         demo_path = str(payload.get("demo_path", ""))
         if demo_path:
             self._record_recent_demo(demo_path, map_name)
-            self.lbl_replay_source.setText(f"{map_name.upper()} | {Path(demo_path).name}")
+            self.lbl_replay_source.setText(f"{map_name}  /  {Path(demo_path).name}")
         else:
-            self.lbl_replay_source.setText(f"{map_name.upper()} | {source_label}")
+            self.lbl_replay_source.setText(f"{map_name}  /  Sandbox")
 
         self.is_playing = False
         self._playback_timer.stop()
-        self.btn_play_pause.setText("Play")
+        self.btn_play_pause.setIcon(make_vector_icon("play", size=17))
 
-        # Populate round jump buttons for every parsed round
         while self.round_jump_layout.count() > 0:
             item = self.round_jump_layout.takeAt(0)
             if item and item.widget():
@@ -2395,8 +3286,8 @@ class CS2StratLabWindow(QMainWindow):
             round_nums = self.bridge.quick_sort([int(r) for r in snapshots.keys()])
             for r_num in round_nums:
                 r_btn = QPushButton(f"R{r_num}")
-                r_btn.setFixedSize(40, 26)
-                r_btn.setStyleSheet("QPushButton { padding: 2px 4px; font-size: 10px; }")
+                r_btn.setFixedSize(36, 24)
+                r_btn.setStyleSheet("QPushButton { padding: 1px 3px; font-family: Consolas; font-size: 10px; }")
                 r_btn.clicked.connect(lambda _c=False, rn=r_num: self.bus.sig_round_changed.emit(rn))
                 self.round_jump_layout.addWidget(r_btn)
             self.round_jump_layout.addStretch(1)
@@ -2417,7 +3308,6 @@ class CS2StratLabWindow(QMainWindow):
         self.stack.setCurrentIndex(self.SCREEN_REPLAY)
         self._reposition_killfeed()
 
-        # Start cleanly at Round 1 freeze_end frame if available
         start_idx = 0
         if isinstance(snapshots, dict) and snapshots:
             first_r = self.bridge.quick_sort([int(r) for r in snapshots.keys()])[0]
@@ -2432,13 +3322,14 @@ class CS2StratLabWindow(QMainWindow):
         if self.is_playing:
             if self.current_frame_idx >= len(self.frames) - 1:
                 self.current_frame_idx = 0
-            self._last_timer_ts = time.monotonic()
-            self._frame_accumulator = 0.0
+                self.playback_frame_pos = 0.0
+            self._elapsed_timer.restart()
+            self._last_elapsed_ms = 0
             self._playback_timer.start()
-            self.btn_play_pause.setText("Pause")
+            self.btn_play_pause.setIcon(make_vector_icon("pause", size=17))
         else:
             self._playback_timer.stop()
-            self.btn_play_pause.setText("Play")
+            self.btn_play_pause.setIcon(make_vector_icon("play", size=17))
 
     def step_frame(self, delta: int) -> None:
         if self.stack.currentIndex() != self.SCREEN_REPLAY or not self.frames:
@@ -2447,42 +3338,76 @@ class CS2StratLabWindow(QMainWindow):
             self.toggle_playback()
         self.seek_to_frame_index(self.current_frame_idx + delta)
 
+    def jump_seconds(self, delta_sec: float) -> None:
+        """Jump forward/backward by delta_sec seconds (Shift+Left / Shift+Right)."""
+        if not self.frames:
+            return
+        delta_frames = int(round(delta_sec * self._base_fps))
+        self.seek_to_frame_index(self.current_frame_idx + delta_frames)
+
+    def adjust_playback_speed(self, step_dir: int) -> None:
+        """Decrease/increase playback speed across 0.25x..4x ([ / ])."""
+        idx = max(0, min(len(_PLAYBACK_SPEEDS) - 1, self.combo_speed.currentIndex() + step_dir))
+        self.combo_speed.setCurrentIndex(idx)
+
     def seek_to_frame_index(self, idx: int) -> None:
         if not self.frames:
             return
         clamped = max(0, min(len(self.frames) - 1, int(idx)))
         self.current_frame_idx = clamped
+        self.playback_frame_pos = float(clamped)
+        self._last_hud_frame_idx = clamped
         self.bus.sig_tick_changed.emit(self.frames[clamped])
 
     def seek_to_tick(self, target_tick: int) -> None:
         if not self.sorted_ticks:
             return
-        idx = self.bridge.binary_search_tick(self.sorted_ticks, int(target_tick))
-        self.seek_to_frame_index(idx)
+        self.seek_to_frame_index(self.bridge.binary_search_tick(self.sorted_ticks, int(target_tick)))
 
     def _on_playback_tick(self) -> None:
+        """Locked 60 FPS continuous interpolation loop with throttled sidebar HUD updates."""
         if not self.is_playing or not self.frames:
             return
-        now = time.monotonic()
-        dt = min(0.1, now - self._last_timer_ts)
-        self._last_timer_ts = now
-        self._frame_accumulator += dt * self._base_fps * self.playback_speed
-        steps = int(self._frame_accumulator)
-        if steps <= 0:
-            return
-        self._frame_accumulator -= steps
-        next_idx = self.current_frame_idx + steps
-        if next_idx >= len(self.frames):
-            self.seek_to_frame_index(len(self.frames) - 1)
+        now_ms = self._elapsed_timer.elapsed()
+        dt_sec = min(0.08, max(0.0, (now_ms - self._last_elapsed_ms) / 1000.0))
+        self._last_elapsed_ms = now_ms
+
+        self.playback_frame_pos += dt_sec * self._base_fps * self.playback_speed
+        max_idx = len(self.frames) - 1
+        if self.playback_frame_pos >= float(max_idx):
+            self.seek_to_frame_index(max_idx)
             self.toggle_playback()
             return
-        self.seek_to_frame_index(next_idx)
 
-    def _on_speed_changed(self, text: str) -> None:
-        try:
-            self.playback_speed = float(text.replace("x", "").strip())
-        except ValueError:
-            self.playback_speed = 1.0
+        idx_a = int(self.playback_frame_pos)
+        idx_b = min(max_idx, idx_a + 1)
+        alpha = self.playback_frame_pos - float(idx_a)
+
+        # Compute smoothly interpolated frame for full 60 FPS rendering
+        interp = interpolate_frames(self.frames[idx_a], self.frames[idx_b], alpha)
+
+        # Throttle heavy Qt sidebar / Killfeed / Scrubber refreshes to ~10-12Hz or kill frames
+        now_mono = time.monotonic()
+        if idx_a != self._last_hud_frame_idx:
+            # Check intermediate frames for new kills so Killfeed never misses an elimination
+            for mid_i in range(max(0, self._last_hud_frame_idx + 1), idx_a + 1):
+                f_mid = self.frames[mid_i]
+                if any(c.get("type") == "player_death" and c.get("is_new_kill") for c in f_mid.get("combat_events", [])):
+                    self.bus.sig_tick_changed.emit(f_mid)
+                    self._last_hud_sync_ts = now_mono
+            self.current_frame_idx = idx_a
+            self._last_hud_frame_idx = idx_a
+            if now_mono - self._last_hud_sync_ts >= 0.085:
+                self._last_hud_sync_ts = now_mono
+                self.bus.sig_tick_changed.emit(interp)
+
+        # Always apply the exact interpolated frame last so MapCanvas never snaps back to alpha=0
+        self.map_canvas.set_frame(interp)
+
+    def _on_speed_combo_changed(self, _idx: int) -> None:
+        val = self.combo_speed.currentData()
+        if val is not None:
+            self.playback_speed = float(val)
 
     def _on_scrubber_changed(self, tick_value: int) -> None:
         if self._scrubber_updating or not self.sorted_ticks:
@@ -2490,6 +3415,8 @@ class CS2StratLabWindow(QMainWindow):
         idx = self.bridge.binary_search_tick(self.sorted_ticks, tick_value)
         if idx != self.current_frame_idx:
             self.current_frame_idx = idx
+            self.playback_frame_pos = float(idx)
+            self._last_hud_frame_idx = idx
             self.bus.sig_tick_changed.emit(self.frames[idx])
 
     # ------------------------------------------------------------------
@@ -2510,10 +3437,10 @@ class CS2StratLabWindow(QMainWindow):
             self.slider_tick.setValue(tick)
             self._scrubber_updating = False
 
-        self._update_economy_panel(frame)
+        if self.right_drawer.isVisible() and self.right_drawer.currentIndex() == 3:
+            self._update_economy_panel(frame)
 
     def _update_economy_panel(self, frame: dict[str, Any]) -> None:
-        """Update Economy tab using ZOULLES EconomyAdvisor on the active tick."""
         if self.economy_advisor is None:
             return
         players = frame.get("players", [])
@@ -2523,19 +3450,14 @@ class CS2StratLabWindow(QMainWindow):
             side_players = [p for p in players if isinstance(p, dict) and str(p.get("side", "")).upper() == side]
             if not side_players:
                 continue
+            total_money = sum(int(p.get("money", 0)) for p in side_players)
             try:
                 report = self.economy_advisor.analyze_team_economy(side_players, loss_streak=1, side=side)
-                total_money = sum(int(p.get("money", 0)) for p in side_players)
                 rec = str(report.get("recommendation", report.get("buy_decision", "STANDARD")))
                 risk = str(report.get("reset_risk", report.get("risk_level", "LOW")))
-                lbl.setText(
-                    f"{side} TEAM BANK: ${total_money:,}\n"
-                    f"Call: {rec}\n"
-                    f"Reset Risk: {risk}"
-                )
+                lbl.setText(f"{side} Team Bank: ${total_money:,}\nCall: {rec}\nReset Risk: {risk}")
             except Exception:
-                total_money = sum(int(p.get("money", 0)) for p in side_players)
-                lbl.setText(f"{side} TEAM BANK: ${total_money:,}")
+                lbl.setText(f"{side} Team Bank: ${total_money:,}")
 
     def _on_round_changed(self, round_num: int) -> None:
         snapshots = self.match_payload.get("round_snapshots", {})
@@ -2543,15 +3465,13 @@ class CS2StratLabWindow(QMainWindow):
             target = snapshots.get(round_num, snapshots.get(str(round_num)))
             if target is not None:
                 idx = int(target)
-                if 0 <= idx < len(self.frames):
-                    self.seek_to_frame_index(idx)
-                else:
-                    self.seek_to_tick(idx)
-                self.bus.emit_toast("INFO", f"Jumped to Round {round_num}.")
+                self.seek_to_frame_index(idx) if 0 <= idx < len(self.frames) else self.seek_to_tick(idx)
 
     def _on_player_pinned(self, player: dict[str, Any]) -> None:
         if isinstance(player, dict):
             self.pinned_player = player
+            self.right_drawer.setVisible(True)
+            self.btn_toggle_drawer.setChecked(True)
             self.right_drawer.setCurrentIndex(0)
 
     def _on_player_unpinned(self) -> None:
@@ -2600,17 +3520,12 @@ class CS2StratLabWindow(QMainWindow):
 
         round_start = self.sorted_ticks[0] if self.sorted_ticks else 0
         payload = self.bridge.compute_heatmap(
-            samples,
-            mode_norm,
-            self.map_canvas.camera,
-            sorted_ticks=self.sorted_ticks,
-            round_start_tick=round_start,
+            samples, mode_norm, self.map_canvas.camera, sorted_ticks=self.sorted_ticks, round_start_tick=round_start
         )
         self.heatmap_enabled = True
         self.btn_heatmap.setChecked(True)
         self.map_canvas.set_context_value("heatmap_payload", payload)
         self.map_canvas.set_layer_enabled("HeatmapOverlayLayer", True)
-        self.bus.emit_toast("INFO", f"Heatmap rendered: {mode_norm} ({payload.get('sample_count', 0)} samples).")
 
     def _on_ai_analysis_requested(self) -> None:
         if self.stack.currentIndex() != self.SCREEN_REPLAY or not self.frames:
@@ -2623,12 +3538,7 @@ class CS2StratLabWindow(QMainWindow):
         focus_side = side_choice if side_choice in ("T", "CT") else None
         pin_id = str(self.pinned_player.get("steam_id")) if self.pinned_player else None
 
-        plan = self.ai_coach.analyze_frame(
-            frame=frame,
-            camera=self.map_canvas.camera,
-            focus_side=focus_side,
-            pinned_player_id=pin_id,
-        )
+        plan = self.ai_coach.analyze_frame(frame=frame, camera=self.map_canvas.camera, focus_side=focus_side, pinned_player_id=pin_id)
         self.map_canvas.set_context_value("ai_coach_plan", plan)
         self.map_canvas.set_layer_enabled("AICoachLayer", True)
         if plan.get("debug_graph_data"):
@@ -2640,39 +3550,36 @@ class CS2StratLabWindow(QMainWindow):
         self.list_ai_steps.clear()
         for step in plan.get("recommended_steps", []):
             self.list_ai_steps.addItem(str(step))
+        self.right_drawer.setVisible(True)
+        self.btn_toggle_drawer.setChecked(True)
         self.right_drawer.setCurrentIndex(1)
-        self.bus.emit_toast("INFO", f"AI Coach: {plan['tactical_call']}")
 
     def _clear_ai_overlay(self) -> None:
         self.map_canvas.set_layer_enabled("AICoachLayer", False)
         self.map_canvas.set_context_value("ai_coach_plan", None)
-        self.lbl_ai_call.setText("AI OVERLAY CLEARED")
+        self.lbl_ai_call.setText("AI Overlay Cleared")
 
     def _run_mistake_scan(self, silent: bool = False) -> None:
         self.detected_mistakes = self.mistake_scanner.scan_match(self.frames, map_graph=self.map_graph)
-        self.lbl_mistakes_count.setText(f"MISTAKES DETECTED: {len(self.detected_mistakes)}")
+        self.lbl_mistakes_count.setText(f"Incidents: {len(self.detected_mistakes)}")
         self.list_mistakes.clear()
-
         for m in self.detected_mistakes:
             sev = int(m["severity"])
-            label = (
-                f"[SEV {sev}] {m['rule_code']}\n"
-                f"  {m['player_name']} ({m['side']}) | R{m['round_num']} | Tick {m['tick']}\n"
-                f"  {m['detail']}"
+            item = QListWidgetItem(
+                f"[{sev}] {m['rule_code']}  -  {m['player_name']} (R{m['round_num']})\n{m['detail']}"
             )
-            item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, m)
             if sev >= 90:
-                item.setForeground(QColor("#FF5252"))
+                item.setForeground(QColor("#D94B4B"))
             elif sev >= 75:
-                item.setForeground(QColor("#FFB300"))
+                item.setForeground(QColor("#D49B38"))
             else:
-                item.setForeground(QColor("#E6EDF3"))
+                item.setForeground(QColor("#EDF0F5"))
             self.list_mistakes.addItem(item)
-
         if not silent:
+            self.right_drawer.setVisible(True)
+            self.btn_toggle_drawer.setChecked(True)
             self.right_drawer.setCurrentIndex(2)
-            self.bus.emit_toast("INFO", f"Smart Mistake Scanner found {len(self.detected_mistakes)} incidents.")
 
     def _on_mistake_item_clicked(self, item: QListWidgetItem) -> None:
         mistake = item.data(Qt.ItemDataRole.UserRole)
@@ -2680,9 +3587,7 @@ class CS2StratLabWindow(QMainWindow):
             return
         if self.is_playing:
             self.toggle_playback()
-        target_tick = int(mistake.get("tick", 0))
-        self.seek_to_tick(target_tick)
-        self.bus.emit_toast("WARNING", f"Seeked to {mistake.get('rule_code')} @ Tick {target_tick}")
+        self.seek_to_tick(int(mistake.get("tick", 0)))
 
     def _toggle_debug_graph(self) -> None:
         self.debug_graph_enabled = not self.debug_graph_enabled
@@ -2725,14 +3630,14 @@ class CS2StratLabWindow(QMainWindow):
 
 
 # ====================================================================
-# 6. APPLICATION ENTRY POINT
+# 7. APPLICATION ENTRY POINT
 # ====================================================================
 
 def main() -> int:
     """Launch the CS2 StratLab desktop application on Screen 0 (Main Menu)."""
     app = QApplication(sys.argv)
     window = CS2StratLabWindow()
-    print("CS2 STRATLAB LAUNCHED ON MAIN MENU (6/6 MODULES LIVE)")
+    print("CS2 STRATLAB LAUNCHED ON MAIN MENU (60 FPS + PRO UI + TACTIC BOARD)")
     window.show()
     return app.exec()
 

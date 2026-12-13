@@ -3000,20 +3000,50 @@ def _parse_demo_file(file_path: str, progress: Callable[[int, str], None]) -> di
         except Exception as exc:
             _warn(f"parse_grenades notice (continuing without trails): {exc}")
 
-    # Build detonated/lingering utilities timeline (exact expiry ticks when present)
-    smoke_expire_by_eid: dict[int, int] = {}
+    # Build detonated/lingering utilities timeline (handle recycled CS2 entityids across rounds)
+    smoke_expires_by_eid: dict[int, list[int]] = {}
     for row in smoke_exp_rows:
         eid = _safe_int(_first_present(row, ("entityid", "entity_id"), -1), -1)
         et = _safe_int(row.get("tick"), -1)
         if eid >= 0 and et >= 0:
-            smoke_expire_by_eid[eid] = et
+            smoke_expires_by_eid.setdefault(eid, []).append(et)
 
-    inferno_expire_by_eid: dict[int, int] = {}
+    inferno_expires_by_eid: dict[int, list[int]] = {}
     for row in inferno_exp_rows:
         eid = _safe_int(_first_present(row, ("entityid", "entity_id"), -1), -1)
         et = _safe_int(row.get("tick"), -1)
         if eid >= 0 and et >= 0:
-            inferno_expire_by_eid[eid] = et
+            inferno_expires_by_eid.setdefault(eid, []).append(et)
+
+    round_reset_ticks: list[int] = []
+    for row in prestart_rows:
+        rt = _safe_int(row.get("tick"), -1)
+        if rt >= min_match_tick:
+            round_reset_ticks.append(rt)
+    for row in freeze_end_rows:
+        rt = _safe_int(row.get("tick"), -1)
+        if rt >= min_match_tick:
+            round_reset_ticks.append(rt)
+
+    def _resolve_utility_expire(
+        expires_map: dict[int, list[int]],
+        eid: int,
+        start_t: int,
+        default_sec: float,
+        max_sec: float,
+    ) -> int:
+        max_end = start_t + int(max_sec * tickrate)
+        best_et: int | None = None
+        for cand_t in expires_map.get(eid, ()):
+            if start_t < cand_t <= max_end:
+                if best_et is None or cand_t < best_et:
+                    best_et = cand_t
+        exp_tick = best_et if best_et is not None else (start_t + int(default_sec * tickrate))
+        # Clamp before next round reset so smokes/molotovs never bleed across rounds
+        for rt in round_reset_ticks:
+            if start_t + tickrate < rt < exp_tick:
+                exp_tick = rt - 1
+        return max(start_t + 1, exp_tick)
 
     utility_spans: list[dict[str, Any]] = []
     for idx, row in enumerate(smoke_det_rows):
@@ -3021,9 +3051,7 @@ def _parse_demo_file(file_path: str, progress: Callable[[int, str], None]) -> di
         if t_val < min_match_tick:
             continue
         eid = _safe_int(_first_present(row, ("entityid", "entity_id"), -1), -1)
-        exp_t = smoke_expire_by_eid.get(eid, t_val + int(18.0 * tickrate))
-        if exp_t <= t_val:
-            exp_t = t_val + int(18.0 * tickrate)
+        exp_t = _resolve_utility_expire(smoke_expires_by_eid, eid, t_val, default_sec=18.0, max_sec=22.0)
         utility_spans.append(
             {
                 "id": f"smoke_{eid}_{t_val}_{idx}",
@@ -3041,9 +3069,7 @@ def _parse_demo_file(file_path: str, progress: Callable[[int, str], None]) -> di
         if t_val < min_match_tick:
             continue
         eid = _safe_int(_first_present(row, ("entityid", "entity_id"), -1), -1)
-        exp_t = inferno_expire_by_eid.get(eid, t_val + int(7.0 * tickrate))
-        if exp_t <= t_val:
-            exp_t = t_val + int(7.0 * tickrate)
+        exp_t = _resolve_utility_expire(inferno_expires_by_eid, eid, t_val, default_sec=7.0, max_sec=8.5)
         utility_spans.append(
             {
                 "id": f"molly_{eid}_{t_val}_{idx}",

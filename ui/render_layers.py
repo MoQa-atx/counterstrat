@@ -44,12 +44,13 @@ from core.event_bus import EventBus
 from ui.map_canvas import BaseRenderLayer, CameraState, MapCanvas
 
 
-_COLOR_T = QColor("#FFB300")
-_COLOR_CT = QColor("#00E5FF")
-_COLOR_T_DEAD = QColor("#8C6200")
-_COLOR_CT_DEAD = QColor("#007A8C")
-_COLOR_ALERT = QColor("#FF1744")
-_COLOR_EMERALD = QColor("#00E676")
+_COLOR_T = QColor("#D49B38")
+_COLOR_CT = QColor("#5390D9")
+_COLOR_T_DEAD = QColor("#6E5324")
+_COLOR_CT_DEAD = QColor("#2E4C70")
+_COLOR_ALERT = QColor("#D94B4B")
+_COLOR_EMERALD = QColor("#3BA56B")
+_COLOR_SELECT = QColor("#4C8BF5")
 
 
 def _radar_poly_to_screen(
@@ -139,6 +140,8 @@ class MapRadarLayer(BaseRenderLayer):
     def __init__(self) -> None:
         super().__init__(name="MapRadarLayer", z_order=1, enabled=True)
         self._pixmap_cache: dict[str, QPixmap | None] = {}
+        self._scaled_key: tuple[str, int, int] | None = None
+        self._scaled_pixmap: QPixmap | None = None
 
     def _resolve_pixmap(self, camera: CameraState, context: dict[str, Any]) -> QPixmap | None:
         """Resolve and cache the QPixmap for the active map and floor."""
@@ -176,14 +179,31 @@ class MapRadarLayer(BaseRenderLayer):
         camera: CameraState,
         context: dict[str, Any],
     ) -> None:
-        """Render the cached radar image or procedural tactical vector blueprint."""
+        """Render the zoom-cached radar image or procedural tactical vector blueprint."""
         x0, y0 = camera.radar_to_screen(0.0, 0.0)
         x1, y1 = camera.radar_to_screen(camera.radar_size, camera.radar_size)
         radar_rect = QRectF(x0, y0, x1 - x0, y1 - y0)
 
         pixmap = self._resolve_pixmap(camera, context)
         if pixmap is not None:
-            painter.drawPixmap(radar_rect.toRect(), pixmap)
+            target_rect = radar_rect.toRect()
+            tw = max(1, target_rect.width())
+            th = max(1, target_rect.height())
+            # Cache scaled pixmap for steady-zoom 60 FPS 1:1 blits (skip huge >3072px zooms)
+            if tw <= 3072 and th <= 3072:
+                map_id = f"{camera.map_name}:{camera.active_floor}"
+                s_key = (map_id, tw, th)
+                if self._scaled_key != s_key or self._scaled_pixmap is None:
+                    self._scaled_key = s_key
+                    self._scaled_pixmap = pixmap.scaled(
+                        tw,
+                        th,
+                        Qt.AspectRatioMode.IgnoreAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                painter.drawPixmap(target_rect.topLeft(), self._scaled_pixmap)
+            else:
+                painter.drawPixmap(target_rect, pixmap)
             return
 
         self._render_procedural_blueprint(painter, camera, radar_rect)
@@ -751,6 +771,7 @@ class PlayerLayer(BaseRenderLayer):
             return
 
         pinned_id = context.get("pinned_player_id")
+        selected_id = context.get("tactic_selected_id")
         eff = camera.effective_scale()
         radius = max(6.5, 10.5 * eff)
 
@@ -764,7 +785,7 @@ class PlayerLayer(BaseRenderLayer):
         for player in players:
             if not isinstance(player, dict) or not player.get("is_alive", True):
                 continue
-            self._draw_alive_player(painter, player, camera, radius, pinned_id)
+            self._draw_alive_player(painter, player, camera, radius, pinned_id, selected_id)
 
     def _is_inactive_floor(self, player: dict[str, Any], camera: CameraState) -> tuple[bool, bool]:
         """Return (is_inactive_floor, is_player_above_active_floor)."""
@@ -820,6 +841,7 @@ class PlayerLayer(BaseRenderLayer):
         camera: CameraState,
         radius: float,
         pinned_id: str | None,
+        selected_id: str | None = None,
     ) -> None:
         """Draw FOV cone, player token, HP/flash arcs, badges, and compact label."""
         px, py = camera.world_to_radar(float(player.get("x", 0.0)), float(player.get("y", 0.0)))
@@ -830,7 +852,10 @@ class PlayerLayer(BaseRenderLayer):
         yaw = float(player.get("yaw", 0.0))
         hp = max(0, min(100, int(player.get("hp", 100))))
         steam_id = str(player.get("steam_id", ""))
-        is_pinned = pinned_id is not None and steam_id == pinned_id
+        obj_id = str(player.get("id", steam_id))
+        is_pinned = (pinned_id is not None and steam_id == pinned_id) or (
+            selected_id is not None and (selected_id == steam_id or selected_id == obj_id)
+        )
 
         painter.save()
         inactive_floor, is_above = self._is_inactive_floor(player, camera)
@@ -1342,7 +1367,7 @@ class DebugGraphLayer(BaseRenderLayer):
 
 
 class TacticOverlayLayer(BaseRenderLayer):
-    """Interactive Tactic Board overlay drawing user arrows, draft trails, and placed utilities."""
+    """Unified Tactic Board vector renderer (pen, arrow, line, utilities, C4, text, selection)."""
 
     def __init__(self) -> None:
         super().__init__(name="TacticOverlayLayer", z_order=6, enabled=False)
@@ -1354,86 +1379,190 @@ class TacticOverlayLayer(BaseRenderLayer):
         camera: CameraState,
         context: dict[str, Any],
     ) -> None:
-        """Render user-placed arrows, live drag previews, and utility throw/landing arcs."""
+        """Render all editable Tactic Board objects, live draft previews, and selection rings."""
         board = context.get("tactic_board_data")
         if not isinstance(board, dict):
             return
 
+        selected_id = context.get("tactic_selected_id")
         eff = camera.effective_scale()
         safe_scale = camera.scale if camera.scale != 0.0 else 5.0
 
-        # 1. Placed tactic utilities with optional throw-origin -> landing dashed line
-        for util in board.get("utilities", []):
-            if not isinstance(util, dict):
+        objects: list[dict[str, Any]] = []
+        raw_objects = board.get("objects")
+        if isinstance(raw_objects, list):
+            objects.extend(raw_objects)
+        else:
+            # Backward-compatible support for legacy utilities + arrows dicts
+            for util in board.get("utilities", []):
+                if isinstance(util, dict):
+                    u_copy = dict(util)
+                    u_copy.setdefault("kind", str(util.get("type", "smoke")).lower())
+                    objects.append(u_copy)
+            for arr in board.get("arrows", []):
+                if isinstance(arr, dict):
+                    a_copy = dict(arr)
+                    a_copy.setdefault("kind", "arrow")
+                    objects.append(a_copy)
+
+        draft_obj = board.get("draft_object") or board.get("draft_arrow")
+        if isinstance(draft_obj, dict):
+            objects.append(draft_obj)
+
+        for obj in objects:
+            if not isinstance(obj, dict):
                 continue
-            u_type = str(util.get("type", "smoke")).lower()
-            hex_col, short_tag = _GRENADE_STYLE.get(u_type, ("#E2E8F0", "SMK"))
-            col = QColor(hex_col)
-            lx, ly = camera.world_to_radar(float(util.get("x", 0.0)), float(util.get("y", 0.0)))
-            lsx, lsy = camera.radar_to_screen(lx, ly)
-            l_pt = QPointF(lsx, lsy)
+            kind = str(obj.get("kind", "")).lower()
+            is_selected = selected_id is not None and str(obj.get("id", "")) == str(selected_id)
 
-            if util.get("origin_x") is not None and util.get("origin_y") is not None:
-                ox, oy = camera.world_to_radar(float(util["origin_x"]), float(util["origin_y"]))
-                osx, osy = camera.radar_to_screen(ox, oy)
-                o_pt = QPointF(osx, osy)
-                arc_pen = QPen(col, 1.8)
-                arc_pen.setStyle(Qt.PenStyle.DashLine)
-                painter.setPen(arc_pen)
-                painter.drawLine(o_pt, l_pt)
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(col)
-                painter.drawEllipse(o_pt, 4.0, 4.0)
+            if kind in ("smoke", "molotov", "flash", "he"):
+                self._draw_tactic_utility(painter, obj, kind, camera, eff, safe_scale, is_selected)
+            elif kind == "c4":
+                self._draw_tactic_c4(painter, obj, camera, eff, is_selected)
+            elif kind == "pen":
+                self._draw_tactic_polyline(painter, obj, camera, is_selected, with_arrowhead=False)
+            elif kind == "arrow":
+                self._draw_tactic_polyline(painter, obj, camera, is_selected, with_arrowhead=True)
+            elif kind == "line":
+                self._draw_tactic_polyline(painter, obj, camera, is_selected, with_arrowhead=False)
+            elif kind == "text":
+                self._draw_tactic_text(painter, obj, camera, is_selected)
 
-            cs_radius = 144.0 if u_type == "smoke" else (150.0 if u_type == "molotov" else 90.0)
-            r_px = max(12.0, (cs_radius / safe_scale) * eff)
-            painter.setPen(QPen(col, 1.8))
-            painter.setBrush(QColor(col.red(), col.green(), col.blue(), 42))
-            painter.drawEllipse(l_pt, r_px, r_px)
+    @staticmethod
+    def _draw_tactic_utility(
+        painter: QPainter,
+        util: dict[str, Any],
+        kind: str,
+        camera: CameraState,
+        eff: float,
+        safe_scale: float,
+        is_selected: bool,
+    ) -> None:
+        hex_col, short_tag = _GRENADE_STYLE.get(kind, ("#CBD5E1", "SMK"))
+        col = QColor(str(util.get("color", hex_col)))
+        lx, ly = camera.world_to_radar(float(util.get("x", 0.0)), float(util.get("y", 0.0)))
+        lsx, lsy = camera.radar_to_screen(lx, ly)
+        l_pt = QPointF(lsx, lsy)
 
-            font = QFont("Consolas", 8, QFont.Weight.Bold)
-            painter.setFont(font)
-            metrics = QFontMetrics(font)
-            tw = float(metrics.horizontalAdvance(short_tag))
-            pill = QRectF(lsx - tw * 0.5 - 5.0, lsy - 8.0, tw + 10.0, 16.0)
-            painter.setPen(QPen(col, 1.0))
-            painter.setBrush(QColor(13, 17, 23, 225))
-            painter.drawRoundedRect(pill, 4.0, 4.0)
-            painter.setPen(col)
-            painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, short_tag)
+        if util.get("origin_x") is not None and util.get("origin_y") is not None:
+            ox, oy = camera.world_to_radar(float(util["origin_x"]), float(util["origin_y"]))
+            osx, osy = camera.radar_to_screen(ox, oy)
+            o_pt = QPointF(osx, osy)
+            arc_pen = QPen(col, 1.6)
+            arc_pen.setStyle(Qt.PenStyle.DashLine)
+            painter.setPen(arc_pen)
+            painter.drawLine(o_pt, l_pt)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(col)
+            painter.drawEllipse(o_pt, 3.8, 3.8)
 
-        # 2. Drawn directional route arrows (+ live draft arrow while mouse dragging)
-        arrows = list(board.get("arrows", []))
-        draft = board.get("draft_arrow")
-        if isinstance(draft, dict):
-            arrows.append(draft)
+        cs_radius = 144.0 if kind == "smoke" else (150.0 if kind == "molotov" else 95.0)
+        r_px = max(13.0, (cs_radius / safe_scale) * eff)
+        painter.setPen(QPen(_COLOR_SELECT if is_selected else col, 2.2 if is_selected else 1.5))
+        painter.setBrush(QColor(col.red(), col.green(), col.blue(), 34))
+        painter.drawEllipse(l_pt, r_px, r_px)
 
-        for arrow in arrows:
-            if not isinstance(arrow, dict):
-                continue
-            pts = arrow.get("points", [])
-            if not isinstance(pts, list) or len(pts) < 2:
-                continue
-            col = QColor(str(arrow.get("color", "#FFB300")))
-            screen_pts: list[QPointF] = []
-            for pt in pts:
-                if isinstance(pt, (list, tuple)) and len(pt) >= 2:
-                    rx, ry = camera.world_to_radar(float(pt[0]), float(pt[1]))
-                    sx, sy = camera.radar_to_screen(rx, ry)
-                    screen_pts.append(QPointF(sx, sy))
-            if len(screen_pts) < 2:
-                continue
+        if is_selected:
+            sel_pen = QPen(_COLOR_SELECT, 1.4)
+            sel_pen.setStyle(Qt.PenStyle.DashLine)
+            painter.setPen(sel_pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(l_pt, r_px + 5.0, r_px + 5.0)
 
-            path = QPainterPath(screen_pts[0])
-            for sp in screen_pts[1:]:
-                path.lineTo(sp)
-            painter.setPen(QPen(QColor(col.red(), col.green(), col.blue(), 75), 6.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        font = QFont("Consolas", 8, QFont.Weight.Bold)
+        painter.setFont(font)
+        metrics = QFontMetrics(font)
+        tw = float(metrics.horizontalAdvance(short_tag))
+        pill = QRectF(lsx - tw * 0.5 - 5.0, lsy - 8.0, tw + 10.0, 16.0)
+        painter.setPen(QPen(_COLOR_SELECT if is_selected else col, 1.0))
+        painter.setBrush(QColor(18, 21, 28, 232))
+        painter.drawRoundedRect(pill, 4.0, 4.0)
+        painter.setPen(col)
+        painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, short_tag)
+
+    @staticmethod
+    def _draw_tactic_c4(
+        painter: QPainter,
+        obj: dict[str, Any],
+        camera: CameraState,
+        eff: float,
+        is_selected: bool,
+    ) -> None:
+        rx, ry = camera.world_to_radar(float(obj.get("x", 0.0)), float(obj.get("y", 0.0)))
+        sx, sy = camera.radar_to_screen(rx, ry)
+        center = QPointF(sx, sy)
+        r = max(11.0, 13.0 * eff)
+
+        if is_selected:
+            sel_pen = QPen(_COLOR_SELECT, 1.8)
+            sel_pen.setStyle(Qt.PenStyle.DashLine)
+            painter.setPen(sel_pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(center, r + 5.0, r + 5.0)
+
+        painter.setPen(QPen(_COLOR_ALERT, 1.8))
+        painter.setBrush(QColor(217, 75, 75, 42))
+        painter.drawEllipse(center, r, r)
+
+        pack = QRectF(sx - 6.0, sy - 4.2, 12.0, 8.4)
+        painter.setBrush(QColor("#12151C"))
+        painter.setPen(QPen(_COLOR_ALERT, 1.5))
+        painter.drawRoundedRect(pack, 1.8, 1.8)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(_COLOR_ALERT)
+        painter.drawEllipse(center, 1.8, 1.8)
+
+        font = QFont("Consolas", 8, QFont.Weight.Bold)
+        painter.setFont(font)
+        lbl_rect = QRectF(sx - 14.0, sy + r + 3.0, 28.0, 15.0)
+        painter.setPen(QPen(_COLOR_ALERT, 1.0))
+        painter.setBrush(QColor(18, 21, 28, 232))
+        painter.drawRoundedRect(lbl_rect, 3.5, 3.5)
+        painter.setPen(_COLOR_ALERT)
+        painter.drawText(lbl_rect, Qt.AlignmentFlag.AlignCenter, "C4")
+
+    @staticmethod
+    def _draw_tactic_polyline(
+        painter: QPainter,
+        obj: dict[str, Any],
+        camera: CameraState,
+        is_selected: bool,
+        with_arrowhead: bool,
+    ) -> None:
+        pts = obj.get("points", [])
+        if not isinstance(pts, list) or len(pts) < 2:
+            if "x1" in obj and "y1" in obj and "x2" in obj and "y2" in obj:
+                pts = [(obj["x1"], obj["y1"]), (obj["x2"], obj["y2"])]
+            else:
+                return
+        screen_pts: list[QPointF] = []
+        for pt in pts:
+            if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                rx, ry = camera.world_to_radar(float(pt[0]), float(pt[1]))
+                sx, sy = camera.radar_to_screen(rx, ry)
+                screen_pts.append(QPointF(sx, sy))
+        if len(screen_pts) < 2:
+            return
+
+        col = QColor(str(obj.get("color", "#D49B38")))
+        stroke_w = max(1.4, float(obj.get("width", 2.4)))
+        dashed = bool(obj.get("dashed", False))
+
+        path = QPainterPath(screen_pts[0])
+        for sp in screen_pts[1:]:
+            path.lineTo(sp)
+
+        if is_selected:
+            painter.setPen(QPen(QColor(76, 139, 245, 110), stroke_w + 5.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawPath(path)
-            painter.setPen(QPen(col, 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            painter.drawPath(path)
 
-            # Arrowhead at end segment
+        pen = QPen(col, stroke_w, Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(path)
+
+        if with_arrowhead:
             p_prev = screen_pts[-2]
             p_end = screen_pts[-1]
             dx = p_end.x() - p_prev.x()
@@ -1441,14 +1570,45 @@ class TacticOverlayLayer(BaseRenderLayer):
             dist = math.hypot(dx, dy)
             if dist > 2.0:
                 ux, uy = dx / dist, dy / dist
-                head_len = 13.0
-                head_w = 6.5
+                head_len = 11.0 + stroke_w
+                head_w = 5.2 + stroke_w * 0.5
                 base = QPointF(p_end.x() - ux * head_len, p_end.y() - uy * head_len)
                 left = QPointF(base.x() - uy * head_w, base.y() + ux * head_w)
                 right = QPointF(base.x() + uy * head_w, base.y() - ux * head_w)
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(col)
                 painter.drawPolygon(QPolygonF([p_end, left, right]))
+
+        if is_selected:
+            painter.setPen(QPen(QColor("#EDF0F5"), 1.2))
+            painter.setBrush(_COLOR_SELECT)
+            painter.drawEllipse(screen_pts[0], 4.2, 4.2)
+            painter.drawEllipse(screen_pts[-1], 4.2, 4.2)
+
+    @staticmethod
+    def _draw_tactic_text(
+        painter: QPainter,
+        obj: dict[str, Any],
+        camera: CameraState,
+        is_selected: bool,
+    ) -> None:
+        text = str(obj.get("text", "Note")).strip() or "Note"
+        col = QColor(str(obj.get("color", "#EDF0F5")))
+        rx, ry = camera.world_to_radar(float(obj.get("x", 0.0)), float(obj.get("y", 0.0)))
+        sx, sy = camera.radar_to_screen(rx, ry)
+
+        font = QFont("Segoe UI", 9, QFont.Weight.DemiBold)
+        painter.setFont(font)
+        metrics = QFontMetrics(font)
+        tw = float(metrics.horizontalAdvance(text))
+        th = float(metrics.height())
+        rect = QRectF(sx - tw * 0.5 - 8.0, sy - th * 0.5 - 4.0, tw + 16.0, th + 8.0)
+
+        painter.setBrush(QColor(24, 28, 37, 238))
+        painter.setPen(QPen(_COLOR_SELECT if is_selected else QColor("#242A36"), 1.6 if is_selected else 1.0))
+        painter.drawRoundedRect(rect, 5.0, 5.0)
+        painter.setPen(col)
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
 
 
 # ====================================================================
