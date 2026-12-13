@@ -2313,12 +2313,53 @@ class _BuiltinMatchBuilder:
         self._rounds_completed += 1
 
     def _payload(self) -> dict[str, Any]:
-        """Assemble the final MatchPayloadDict."""
+        """Assemble the final MatchPayloadDict including tick-sorted kills."""
+        kills: list[dict[str, Any]] = []
+        seen: set[tuple[int, str, str]] = set()
+        for fr in self._frames:
+            t_val = int(fr.get("tick", 0))
+            r_num = int(fr.get("round_num", 1))
+            roster = {str(p.get("steam_id", "")): p for p in fr.get("players", [])}
+            for ev in fr.get("combat_events", []):
+                if ev.get("type") != "player_death":
+                    continue
+                a_id = str(ev.get("attacker_id", ""))
+                v_id = str(ev.get("victim_id", ""))
+                key = (r_num, a_id, v_id)
+                if key in seen:
+                    continue
+                seen.add(key)
+                ap = roster.get(a_id, {})
+                vp = roster.get(v_id, {})
+                kills.append(
+                    {
+                        "tick": t_val,
+                        "round_num": r_num,
+                        "attacker_id": a_id,
+                        "attacker_name": str(ap.get("name", a_id or "World")),
+                        "attacker_side": str(ap.get("side", "")).upper(),
+                        "assister_id": "",
+                        "assister_name": "",
+                        "assisted_flash": False,
+                        "victim_id": v_id,
+                        "victim_name": str(vp.get("name", v_id or "Unknown")),
+                        "victim_side": str(vp.get("side", "")).upper(),
+                        "weapon": _clean_weapon_label(str(ev.get("weapon", ""))),
+                        "headshot": bool(ev.get("headshot", False)),
+                        "penetrated": False,
+                        "thru_smoke": False,
+                        "noscope": False,
+                        "attacker_blind": False,
+                    }
+                )
+        kills = _sort_dicts_by_key_asc(kills, "tick")
         return {
             "schema_version": SCHEMA_VERSION,
             "map_name": self._map_name,
+            "tickrate": int(self._tickrate),
             "frames": self._frames,
             "sorted_ticks": self._sorted_ticks,
+            "kills": kills,
             "round_snapshots": dict(self._round_snapshots),
             "rounds_history": self._rounds_history,
             "player_samples_by_id": self._samples,
@@ -2688,12 +2729,149 @@ def _is_firearm_weapon(weapon_name: str) -> bool:
     return True
 
 
+_WEAPON_DISPLAY_MAP: dict[str, str] = {
+    "ak47": "AK-47",
+    "m4a1": "M4A4",
+    "m4a4": "M4A4",
+    "m4a1_silencer": "M4A1-S",
+    "m4a1_s": "M4A1-S",
+    "m4a1s": "M4A1-S",
+    "awp": "AWP",
+    "deagle": "DEAGLE",
+    "usp_silencer": "USP-S",
+    "usps": "USP-S",
+    "hkp2000": "P2000",
+    "glock": "GLOCK-18",
+    "p250": "P250",
+    "tec9": "TEC-9",
+    "fiveseven": "FIVE-SEVEN",
+    "cz75a": "CZ75-AUTO",
+    "elite": "DUALIES",
+    "revolver": "R8",
+    "mac10": "MAC-10",
+    "mp9": "MP9",
+    "mp7": "MP7",
+    "mp5sd": "MP5-SD",
+    "ump45": "UMP-45",
+    "p90": "P90",
+    "bizon": "PP-BIZON",
+    "galilar": "GALIL AR",
+    "famas": "FAMAS",
+    "ssg08": "SSG 08",
+    "aug": "AUG",
+    "sg556": "SG 553",
+    "scar20": "SCAR-20",
+    "g3sg1": "G3SG1",
+    "nova": "NOVA",
+    "xm1014": "XM1014",
+    "mag7": "MAG-7",
+    "sawedoff": "SAWED-OFF",
+    "negev": "NEGEV",
+    "m249": "M249",
+    "hegrenade": "HE",
+    "inferno": "MOLOTOV",
+    "molotov": "MOLOTOV",
+    "incgrenade": "INCENDIARY",
+    "flashbang": "FLASH",
+    "smokegrenade": "SMOKE",
+    "decoy": "DECOY",
+    "taser": "ZEUS",
+    "c4": "C4",
+    "planted_c4": "C4",
+    "world": "WORLD",
+    "worldspawn": "WORLD",
+}
+
+_EQUIP_COSTS_FAST: dict[str, int] = {
+    "ak-47": 2700, "m4a4": 3100, "m4a1-s": 2900, "awp": 4750, "deagle": 700,
+    "p250": 300, "tec-9": 500, "five-seven": 500, "cz75-auto": 500, "dualies": 300,
+    "mac-10": 1050, "mp9": 1250, "mp7": 1500, "mp5-sd": 1500, "ump-45": 1200,
+    "p90": 2350, "galil ar": 1800, "famas": 2050, "ssg 08": 1700, "aug": 3300,
+    "sg 553": 3000, "xm1014": 2000, "mag-7": 1300, "nova": 1050, "he": 300,
+    "molotov": 400, "incendiary": 500, "flash": 200, "smoke": 300, "decoy": 50,
+    "zeus": 200,
+}
+
+
 def _clean_weapon_label(weapon_name: str) -> str:
-    """Strip weapon_ prefix from demoparser2 weapon strings for crisp HUD display."""
+    """Normalize demoparser2 weapon strings into crisp CS2 broadcast labels."""
     text = str(weapon_name or "").strip()
-    if text.lower().startswith("weapon_"):
+    low = text.lower()
+    if low.startswith("weapon_"):
+        low = low[7:]
         text = text[7:]
-    return text
+    if "knife" in low or "bayonet" in low or "karambit" in low or "dagger" in low:
+        return "KNIFE"
+    mapped = _WEAPON_DISPLAY_MAP.get(low)
+    if mapped is not None:
+        return mapped
+    return text.upper() if text else ""
+
+
+def _binary_search_nearest_tick(sorted_ticks: list[int], target_tick: int) -> int:
+    """Iterative O(log N) binary search returning index of tick nearest to target_tick."""
+    n = len(sorted_ticks)
+    if n == 0:
+        return -1
+    if target_tick <= sorted_ticks[0]:
+        return 0
+    if target_tick >= sorted_ticks[n - 1]:
+        return n - 1
+    lo, hi = 0, n - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        val = sorted_ticks[mid]
+        if val == target_tick:
+            return mid
+        if val < target_tick:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return lo if abs(sorted_ticks[lo] - target_tick) < abs(sorted_ticks[hi] - target_tick) else hi
+
+
+def _normalize_win_reason(raw_reason: str, bomb_state_last: str) -> tuple[str, str]:
+    """Map CS2 round_end reason to (compact_code, human_label)."""
+    low = str(raw_reason or "").strip().lower()
+    if "bombed" in low or "exploded" in low or bomb_state_last == "exploded":
+        return ("B", "Bomb Exploded")
+    if "defused" in low or bomb_state_last == "defused":
+        return ("D", "Bomb Defused")
+    if "saved" in low or "time" in low:
+        return ("T", "Time Expired")
+    if "killed" in low or "win" in low:
+        return ("E", "Elimination")
+    return ("E", "Elimination")
+
+
+def _estimate_frame_equip(players: list[dict[str, Any]]) -> tuple[int, int, int, int]:
+    """Return (t_equip, ct_equip, t_money, ct_money) for a frame's players."""
+    t_eq = ct_eq = t_mon = ct_mon = 0
+    for p in players:
+        eq = 0
+        seen: set[str] = set()
+        for item in p.get("inventory", []):
+            norm = _clean_weapon_label(str(item)).lower()
+            if norm and norm not in seen:
+                seen.add(norm)
+                eq += _EQUIP_COSTS_FAST.get(norm, 0)
+        act = _clean_weapon_label(str(p.get("active_weapon", ""))).lower()
+        if act and act not in seen:
+            eq += _EQUIP_COSTS_FAST.get(act, 0)
+        if p.get("has_helmet"):
+            eq += 1000
+        elif int(p.get("armor", 0)) > 0:
+            eq += 650
+        if p.get("has_defuser"):
+            eq += 400
+        mon = max(0, int(p.get("money", 0)))
+        if str(p.get("side", "")).upper() == "T":
+            t_eq += eq
+            t_mon += mon
+        else:
+            ct_eq += eq
+            ct_mon += mon
+    return (t_eq, ct_eq, t_mon, ct_mon)
 
 
 def _df_col_list(df: Any, col: str, length: int, default: Any) -> list[Any]:
@@ -3304,6 +3482,21 @@ def _parse_demo_file(file_path: str, progress: Callable[[int, str], None]) -> di
 
     ordered_ticks = _merge_sort_ints(rows_by_tick.keys())
 
+    # Pre-sort player_hurt events for live per-tick damage accumulation (even mid-Round 1)
+    hurt_dmg_events: list[dict[str, Any]] = []
+    for row in hurt_rows:
+        t_val = _safe_int(row.get("tick"), -1)
+        if t_val < min_match_tick:
+            continue
+        a_sid = _safe_str(row.get("attacker_steamid"), "")
+        v_sid = _safe_str(row.get("user_steamid"), "")
+        dmg_h = _safe_int(_first_present(row, ("dmg_health", "dmg"), 0), 0)
+        if a_sid and a_sid != v_sid and dmg_h > 0:
+            hurt_dmg_events.append({"tick": t_val, "attacker_id": a_sid, "dmg": min(100, dmg_h)})
+    hurt_dmg_events = _sort_dicts_by_key_asc(hurt_dmg_events, "tick")
+    hurt_dmg_ptr = 0
+    running_dmg_by_sid: dict[str, int] = {}
+
     # Sweep pointers for O(N) amortized active windows
     fly_ptr = 0
     active_fly: list[dict[str, Any]] = []
@@ -3336,6 +3529,10 @@ def _parse_demo_file(file_path: str, progress: Callable[[int, str], None]) -> di
             pct = 68 + int(20 * (t_idx / total_ord_ticks))
             progress(min(88, pct), f"Assembling frames ({t_idx}/{total_ord_ticks})")
         row_indices = rows_by_tick[tick]
+        while hurt_dmg_ptr < len(hurt_dmg_events) and hurt_dmg_events[hurt_dmg_ptr]["tick"] <= tick:
+            hd = hurt_dmg_events[hurt_dmg_ptr]
+            hurt_dmg_ptr += 1
+            running_dmg_by_sid[hd["attacker_id"]] = running_dmg_by_sid.get(hd["attacker_id"], 0) + hd["dmg"]
         players: list[dict[str, Any]] = []
         round_played = 0
         t_score = 0
@@ -3382,7 +3579,7 @@ def _parse_demo_file(file_path: str, progress: Callable[[int, str], None]) -> di
             kills_t = _safe_int(c_kills[r_i], 0)
             deaths_t = _safe_int(c_deaths[r_i], 0)
             assists_t = _safe_int(c_assists[r_i], 0)
-            dmg_t = _safe_float(c_dmg[r_i], 0.0)
+            dmg_t = max(_safe_float(c_dmg[r_i], 0.0), float(running_dmg_by_sid.get(sid, 0)))
             hs_t = _safe_int(c_hs[r_i], 0)
             comp_r = max(1, round_played + 1)
             vel = math.hypot(_safe_float(c_vx[r_i], 0.0), _safe_float(c_vy[r_i], 0.0))
@@ -3412,6 +3609,8 @@ def _parse_demo_file(file_path: str, progress: Callable[[int, str], None]) -> di
                     "kills": kills_t,
                     "deaths": deaths_t,
                     "assists": assists_t,
+                    "damage_total": int(round(dmg_t)),
+                    "headshots": int(hs_t),
                     "adr": round(dmg_t / comp_r, 1),
                     "hs_pct": round(100.0 * hs_t / kills_t, 1) if kills_t > 0 else 0.0,
                     "enemy_blind_sec_total": round(1.5 * _safe_float(c_eflash[r_i], 0.0), 1),
@@ -3704,7 +3903,89 @@ def _parse_demo_file(file_path: str, progress: Callable[[int, str], None]) -> di
     if not frames:
         raise DemoIngestError("Demo produced zero playable frames after parsing.")
 
-    progress(90, "Building round history")
+    progress(90, "Building killfeed timeline and round history")
+    # Build deterministic tick-sorted MatchPayloadDict["kills"] with halftime-accurate sides
+    payload_kills: list[dict[str, Any]] = []
+    for row in death_rows:
+        t_val = _safe_int(row.get("tick"), -1)
+        if t_val < min_match_tick:
+            continue
+        near_idx = _binary_search_nearest_tick(sorted_ticks, t_val)
+        near_frame = frames[near_idx] if 0 <= near_idx < len(frames) else frames[0]
+        r_num_k = int(near_frame.get("round_num", 1))
+        side_by_sid: dict[str, str] = {}
+        name_by_sid: dict[str, str] = {}
+        side_by_name: dict[str, str] = {}
+        for pl in near_frame.get("players", []):
+            p_sid = str(pl.get("steam_id", ""))
+            p_nm = str(pl.get("name", ""))
+            p_sd = str(pl.get("side", "")).upper()
+            if p_sid:
+                side_by_sid[p_sid] = p_sd
+                name_by_sid[p_sid] = p_nm
+            if p_nm:
+                side_by_name[p_nm] = p_sd
+
+        a_sid = _safe_str(row.get("attacker_steamid"), "")
+        v_sid = _safe_str(row.get("user_steamid"), "")
+        as_sid = _safe_str(row.get("assister_steamid"), "")
+        a_name = _safe_str(row.get("attacker_name"), "") or name_by_sid.get(a_sid) or known_names.get(a_sid, "World")
+        v_name = _safe_str(row.get("user_name"), "") or name_by_sid.get(v_sid) or known_names.get(v_sid, "Unknown")
+        as_name = _safe_str(row.get("assister_name"), "") or name_by_sid.get(as_sid, "")
+        a_side = side_by_sid.get(a_sid) or side_by_name.get(a_name) or known_sides.get(a_sid, "")
+        v_side = side_by_sid.get(v_sid) or side_by_name.get(v_name) or known_sides.get(v_sid, "")
+
+        pen_raw = row.get("penetrated", 0)
+        try:
+            penetrated_flag = bool(int(pen_raw) > 0) if not isinstance(pen_raw, bool) else pen_raw
+        except (TypeError, ValueError):
+            penetrated_flag = _safe_bool(pen_raw, False)
+
+        payload_kills.append(
+            {
+                "tick": int(t_val),
+                "round_num": int(r_num_k),
+                "attacker_id": a_sid,
+                "attacker_name": a_name,
+                "attacker_side": a_side if a_side in ("T", "CT") else "",
+                "assister_id": as_sid,
+                "assister_name": as_name,
+                "assisted_flash": _safe_bool(_first_present(row, ("assistedflash", "assisted_flash"), False), False),
+                "victim_id": v_sid,
+                "victim_name": v_name,
+                "victim_side": v_side if v_side in ("T", "CT") else "",
+                "weapon": _clean_weapon_label(_safe_str(row.get("weapon"), "")),
+                "headshot": _safe_bool(row.get("headshot"), False),
+                "penetrated": penetrated_flag,
+                "thru_smoke": _safe_bool(_first_present(row, ("thrusmoke", "thru_smoke"), False), False),
+                "noscope": _safe_bool(row.get("noscope"), False),
+                "attacker_blind": _safe_bool(_first_present(row, ("attackerblind", "attacker_blind"), False), False),
+            }
+        )
+    payload_kills = _sort_dicts_by_key_asc(payload_kills, "tick")
+
+    # Index real round_end events for exact winner & win reason codes
+    parsed_round_ends: list[dict[str, Any]] = []
+    for row in round_end_rows:
+        et = _safe_int(row.get("tick"), -1)
+        if et < min_match_tick:
+            continue
+        w_raw = _safe_str(row.get("winner"), "").upper()
+        if w_raw in ("2", "T", "TERRORIST"):
+            w_side = "T"
+        elif w_raw in ("3", "CT", "COUNTER-TERRORIST"):
+            w_side = "CT"
+        else:
+            w_side = ""
+        parsed_round_ends.append(
+            {
+                "tick": et,
+                "winner": w_side,
+                "reason": _safe_str(row.get("reason"), ""),
+            }
+        )
+    parsed_round_ends = _sort_dicts_by_key_asc(parsed_round_ends, "tick")
+
     rounds_history: list[dict[str, Any]] = []
     frames_by_round: dict[int, list[dict[str, Any]]] = {}
     for frame in frames:
@@ -3712,14 +3993,37 @@ def _parse_demo_file(file_path: str, progress: Callable[[int, str], None]) -> di
 
     prev_t_sc = 0
     prev_ct_sc = 0
+    t_loss_streak = 0
+    ct_loss_streak = 0
     for r_idx, r_num in enumerate(round_order):
         r_frames = frames_by_round.get(r_num, [])
         if not r_frames:
             continue
+        # Reset loss streaks at MR12 halftime (Round 13)
+        if r_num in (1, 13):
+            t_loss_streak = 0
+            ct_loss_streak = 0
+
+        r_start_t = int(r_frames[0]["tick"])
+        r_end_t = int(r_frames[-1]["tick"])
+        nxt_start_t = (
+            int(frames_by_round[round_order[r_idx + 1]][0]["tick"])
+            if (r_idx + 1 < len(round_order) and frames_by_round.get(round_order[r_idx + 1]))
+            else r_end_t + tickrate * 15
+        )
+
+        matched_end: dict[str, Any] | None = None
+        for re_ev in parsed_round_ends:
+            if r_start_t <= re_ev["tick"] <= nxt_start_t:
+                matched_end = re_ev
+                break
+
         t_fin = max(int(f["t_score"]) for f in r_frames)
         ct_fin = max(int(f["ct_score"]) for f in r_frames)
-        # Check next round's starting score for exact winner of current round
-        if r_idx + 1 < len(round_order):
+
+        if matched_end is not None and matched_end["winner"] in ("T", "CT"):
+            winner = matched_end["winner"]
+        elif r_idx + 1 < len(round_order):
             nxt_frames = frames_by_round.get(round_order[r_idx + 1], [])
             if nxt_frames:
                 nxt_t = int(nxt_frames[0]["t_score"])
@@ -3735,26 +4039,49 @@ def _parse_demo_file(file_path: str, progress: Callable[[int, str], None]) -> di
         else:
             winner = "T" if t_fin >= ct_fin else "CT"
 
+        last_bomb_state = str(r_frames[-1].get("bomb_state", "carried"))
+        raw_reason = matched_end["reason"] if matched_end is not None else ""
+        reason_code, reason_label = _normalize_win_reason(raw_reason, last_bomb_state)
+
+        snap_idx = snapshots.get(r_num, 0)
+        snap_frame = frames[snap_idx] if 0 <= snap_idx < len(frames) else r_frames[0]
+        t_eq, ct_eq, t_mon, ct_mon = _estimate_frame_equip(snap_frame.get("players", []))
+
+        cur_t_bonus = 1400 + 500 * min(4, max(0, t_loss_streak))
+        cur_ct_bonus = 1400 + 500 * min(4, max(0, ct_loss_streak))
+
         rounds_history.append(
             {
                 "round_num": int(r_num),
-                "start_tick": int(r_frames[0]["tick"]),
-                "end_tick": int(r_frames[-1]["tick"]),
-                "freeze_end_tick": int(freeze_by_round.get(r_num, r_frames[0]["tick"])),
+                "start_tick": r_start_t,
+                "end_tick": r_end_t,
+                "freeze_end_tick": int(freeze_by_round.get(r_num, r_start_t)),
                 "winner": winner,
-                "reason": "Parsed from live CS2 demo",
+                "reason": reason_label,
+                "win_reason_code": reason_code,
                 "t_score": int(t_fin),
                 "ct_score": int(ct_fin),
-                "t_equip_value": 0,
-                "ct_equip_value": 0,
-                "t_loss_bonus": 0,
-                "ct_loss_bonus": 0,
+                "t_equip_value": int(t_eq),
+                "ct_equip_value": int(ct_eq),
+                "t_team_money": int(t_mon),
+                "ct_team_money": int(ct_mon),
+                "t_loss_streak": int(t_loss_streak),
+                "ct_loss_streak": int(ct_loss_streak),
+                "t_loss_bonus": int(cur_t_bonus),
+                "ct_loss_bonus": int(cur_ct_bonus),
                 "bomb_planted": any(
                     f["bomb_state"] in ("planted", "defused", "exploded") for f in r_frames
                 ),
                 "first_blood": None,
             }
         )
+        # Update CS2 MR12 loss bonus streaks for next round
+        if winner == "T":
+            t_loss_streak = max(0, t_loss_streak - 1)
+            ct_loss_streak = min(4, ct_loss_streak + 1)
+        else:
+            ct_loss_streak = max(0, ct_loss_streak - 1)
+            t_loss_streak = min(4, t_loss_streak + 1)
         prev_t_sc = t_fin
         prev_ct_sc = ct_fin
 
@@ -3767,6 +4094,7 @@ def _parse_demo_file(file_path: str, progress: Callable[[int, str], None]) -> di
         "sample_step": sample_step,
         "frames": frames,
         "sorted_ticks": sorted_ticks,
+        "kills": payload_kills,
         "round_snapshots": snapshots,
         "rounds_history": rounds_history,
         "player_samples_by_id": samples,

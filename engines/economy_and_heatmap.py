@@ -803,6 +803,198 @@ class EconomyAdvisor:
             "player_recommendations": player_recommendations,
         }
 
+    def evaluate_round_economy(
+        self,
+        players_states: list[dict[str, Any]],
+        loss_streak: int,
+        side: str,
+        opponent_avg_money: float | None = None,
+        round_num: int = 1,
+    ) -> dict[str, Any]:
+        """Evaluate complete round economy using AVLTree bundles, loss streaks, and reset risk."""
+        raw_side = side.strip().upper() if isinstance(side, str) else "T"
+        target_side = raw_side if raw_side in ("T", "CT") else "T"
+        clamped_streak = min(max(int(loss_streak), 0), 4)
+        loss_bonus = 1400 + 500 * clamped_streak
+
+        base = self.analyze_team_economy(players_states, loss_streak=clamped_streak, side=target_side)
+
+        side_players: list[dict[str, Any]] = []
+        for p in players_states or []:
+            if not isinstance(p, dict):
+                continue
+            ps = str(p.get("side", target_side)).strip().upper()
+            if ps == target_side:
+                side_players.append(p)
+
+        cashes = [max(0, int(p.get("money", 0))) for p in side_players]
+        team_bank = sum(cashes)
+        avg_cash = int(round(team_bank / len(cashes))) if cashes else 0
+        min_cash = min(cashes) if cashes else 0
+        max_cash = max(cashes) if cashes else 0
+
+        # Estimate current team equipment value so live mid-round or bonus rounds classify accurately
+        equip_val = 0
+        for p in side_players:
+            seen_items: set[str] = set()
+            inv = p.get("inventory")
+            if isinstance(inv, list):
+                for it in inv:
+                    s_it = str(it).strip()
+                    if s_it and s_it.lower() not in seen_items:
+                        seen_items.add(s_it.lower())
+                        equip_val += self._lookup_item_cost(s_it)
+            aw = str(p.get("active_weapon", "")).strip()
+            if aw and aw.lower() not in seen_items:
+                equip_val += self._lookup_item_cost(aw)
+            if bool(p.get("has_helmet", False)):
+                equip_val += 1000
+            elif int(p.get("armor", 0)) > 0:
+                equip_val += 650
+            if bool(p.get("has_defuser", False)):
+                equip_val += 400
+
+        avg_equip = int(round(equip_val / len(side_players))) if side_players else 0
+        combined_avg = avg_cash + avg_equip
+        full_thresh = 3950 if target_side == "T" else 4300
+        raw_call = str(base.get("team_call", "FULL_ECO"))
+        reset_warn = bool(base.get("reset_warning", False))
+
+        if int(round_num) in (1, 13):
+            buy_call = "HALF BUY" if avg_cash >= 650 else "FULL ECO"
+        elif opponent_avg_money is not None and opponent_avg_money < 2100.0 and combined_avg >= 3200:
+            buy_call = "BONUS / ANTI-ECO"
+        elif reset_warn and avg_equip < 2200:
+            buy_call = "FULL ECO"
+        elif raw_call == "FULL_BUY" or combined_avg >= full_thresh:
+            buy_call = "FULL BUY"
+        elif raw_call == "FORCE_BUY" or combined_avg >= 2850:
+            buy_call = "FORCE BUY"
+        elif raw_call == "HALF_BUY" or combined_avg >= 1500:
+            buy_call = "HALF BUY"
+        else:
+            buy_call = "FULL ECO"
+
+        # Compute reset risk level
+        proj_avg = int(base.get("projected_next_round_avg", loss_bonus))
+        if reset_warn and avg_equip < 2200:
+            reset_risk = "HIGH"
+        elif buy_call in ("FORCE BUY", "HALF BUY") and proj_avg < 3600:
+            reset_risk = "MEDIUM"
+        else:
+            reset_risk = "LOW"
+
+        # Query AVLTree for representative budget tier loadouts
+        player_recs = base.get("player_recommendations", {})
+        next_mins: list[int] = []
+        recommended_loadout: list[dict[str, Any]] = []
+        seen_bundles: set[str] = set()
+        for rec in player_recs.values():
+            if not isinstance(rec, dict):
+                continue
+            next_mins.append(int(rec.get("projected_next_round_money", loss_bonus)))
+            bundle = rec.get("recommended_bundle", {})
+            if isinstance(bundle, dict):
+                bname = str(bundle.get("name", ""))
+                if bname and bname not in seen_bundles:
+                    seen_bundles.add(bname)
+                    recommended_loadout.append(
+                        {
+                            "bundle_name": bname,
+                            "tier": str(bundle.get("tier", "FULL_ECO")),
+                            "cost": int(bundle.get("cost", 0)),
+                            "primary": str(bundle.get("primary", "None")),
+                            "secondary": str(bundle.get("secondary", "Default")),
+                            "armor": str(bundle.get("armor", "None")),
+                            "utility": list(bundle.get("utility", [])),
+                            "has_kit": bool(bundle.get("has_kit", False)),
+                        }
+                    )
+        if not recommended_loadout:
+            rep_bundle = self._select_best_bundle(avg_cash, target_side)
+            recommended_loadout.append(
+                {
+                    "bundle_name": str(rep_bundle.get("name", "Default Save")),
+                    "tier": str(rep_bundle.get("tier", "FULL_ECO")),
+                    "cost": int(rep_bundle.get("cost", 0)),
+                    "primary": str(rep_bundle.get("primary", "None")),
+                    "secondary": str(rep_bundle.get("secondary", "Default")),
+                    "armor": str(rep_bundle.get("armor", "None")),
+                    "utility": list(rep_bundle.get("utility", [])),
+                    "has_kit": bool(rep_bundle.get("has_kit", False)),
+                }
+            )
+        recommended_loadout = quick_sort(recommended_loadout, key_name="cost", descending=True)
+
+        next_round_projected_min = (
+            min(next_mins) * len(side_players)
+            if next_mins
+            else (min_cash + loss_bonus) * max(1, len(side_players))
+        )
+
+        # Build concise tactical rationale referencing cash, loss bonus, and opponent pressure
+        opp_note = ""
+        if opponent_avg_money is not None:
+            if opponent_avg_money < 2100.0:
+                opp_note = f" Opponent avg cash is low (${int(round(opponent_avg_money)):,}); expect eco/force."
+            elif opponent_avg_money >= 4200.0:
+                opp_note = f" Opponent can full buy (avg ${int(round(opponent_avg_money)):,})."
+        drops = base.get("drop_suggestions", [])
+        drop_note = ""
+        if isinstance(drops, list) and drops:
+            d0 = drops[0]
+            drop_note = f" Drop suggested: {d0['dropper_name']} -> {d0['receiver_name']} ({d0['weapon']})."
+
+        if buy_call == "FULL ECO" and reset_risk == "HIGH":
+            rationale = (
+                f"Avg cash ${avg_cash:,} below full-buy threshold (${full_thresh:,}) with loss bonus "
+                f"${loss_bonus:,} (streak {clamped_streak}). Save to guarantee full rifles next round.{opp_note}"
+            )
+        elif buy_call == "BONUS / ANTI-ECO":
+            rationale = (
+                f"Strong buy advantage (avg cash ${avg_cash:,}, equip ${avg_equip:,}) vs weakened opponent. "
+                f"Play tight anti-eco spacing and preserve utility.{opp_note}{drop_note}"
+            )
+        elif buy_call == "FULL BUY":
+            rationale = (
+                f"Healthy bank (${team_bank:,}, avg ${avg_cash:,}, equip ${avg_equip:,}). "
+                f"Loss bonus sits at ${loss_bonus:,} (streak {clamped_streak}).{opp_note}{drop_note}"
+            )
+        elif buy_call == "FORCE BUY":
+            rationale = (
+                f"Marginal economy (avg ${avg_cash:,}, loss bonus ${loss_bonus:,} at streak {clamped_streak}). "
+                f"Upgraded rifles/SMGs viable if contesting momentum.{opp_note}{drop_note}"
+            )
+        else:
+            rationale = (
+                f"Limited funds (avg ${avg_cash:,}, min ${min_cash:,}). Invest lightly up to save cap "
+                f"with ${loss_bonus:,} loss bonus (streak {clamped_streak}) securing next round.{opp_note}"
+            )
+
+        return {
+            "side": target_side,
+            "round_num": int(round_num),
+            "buy_call": buy_call,
+            "team_call": raw_call,
+            "reset_risk": reset_risk,
+            "reset_warning": reset_warn,
+            "rationale": rationale,
+            "confidence_note": rationale,
+            "team_bank": team_bank,
+            "team_equip": equip_val,
+            "avg_cash": avg_cash,
+            "min_cash": min_cash,
+            "max_cash": max_cash,
+            "loss_streak": clamped_streak,
+            "loss_bonus": loss_bonus,
+            "next_loss_bonus": loss_bonus,
+            "next_round_projected_min": next_round_projected_min,
+            "projected_next_round_avg": proj_avg,
+            "recommended_loadout": recommended_loadout,
+            "drop_suggestions": drops,
+            "player_recommendations": player_recs,
+        }
+
     def _lookup_item_cost(self, item_name: str) -> int:
         """Resolve CS2 weapon or gear dollar cost from normalized name."""
         if not item_name:

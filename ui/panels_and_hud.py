@@ -197,9 +197,37 @@ except Exception:  # pragma: no cover - standalone fallback
 try:
     from core.ds_library import Trie as _ExternalTrie  # noqa: E402
     from core.ds_library import binary_search_tick as _external_binary_search_tick  # noqa: E402
+    from core.ds_library import quick_sort as _external_quick_sort  # noqa: E402
 except Exception:  # pragma: no cover - standalone fallback
     _ExternalTrie = None
     _external_binary_search_tick = None
+    _external_quick_sort = None
+
+
+def _quick_sort_dicts(items: list[dict[str, Any]], key_name: str, descending: bool = True) -> list[dict[str, Any]]:
+    """Sort list of dicts using core.ds_library.quick_sort with insertion-sort fallback."""
+    if len(items) <= 1:
+        return list(items)
+    if _external_quick_sort is not None:
+        try:
+            res = _external_quick_sort(list(items), key_name=key_name, descending=descending)
+            if isinstance(res, list) and len(res) == len(items):
+                return res
+        except Exception:
+            pass
+    out = list(items)
+    for i in range(1, len(out)):
+        cur = out[i]
+        cur_k = cur.get(key_name, 0)
+        j = i - 1
+        while j >= 0:
+            prev_k = out[j].get(key_name, 0)
+            if not ((prev_k < cur_k) if descending else (prev_k > cur_k)):
+                break
+            out[j + 1] = out[j]
+            j -= 1
+        out[j + 1] = cur
+    return out
 
 
 class _FallbackTrie:
@@ -281,15 +309,15 @@ KILLFEED_MAX_ROWS: int = 5
 KILLFEED_EXPIRE_SEC: float = 5.0
 
 SCOREBOARD_COLUMNS: tuple[str, ...] = (
+    "STATUS",
     "PLAYER",
-    "SIDE",
+    "$",
     "K",
     "D",
     "A",
-    "ADR",
     "HS%",
-    "MONEY",
-    "HP",
+    "DMG",
+    "ADR",
 )
 
 WEAPON_COSTS: dict[str, int] = {
@@ -2154,267 +2182,505 @@ class ToastManager(QFrame):
 
 
 # ---------------------------------------------------------------------------
-# Tab scoreboard & TabScoreboardModal (TAB-toggled 5v5 overlay)
+# Authentic CS2 In-Game Tab Scoreboard & TabScoreboardModal
 # ---------------------------------------------------------------------------
 
 
+class _RoundHistoryStrip(QWidget):
+    """Authentic CS2 horizontal round history timeline (R1..R12 | HALF | R13..R24+)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedHeight(54)
+        self._rounds: list[dict[str, Any]] = []
+        self._current_round: int = 1
+
+    def set_history(self, rounds_history: list[dict[str, Any]], current_round: int) -> None:
+        self._rounds = [dict(r) for r in rounds_history if isinstance(r, dict)]
+        self._current_round = max(1, int(current_round))
+        self.update()
+
+    def paintEvent(self, _event: Any) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        w = float(self.width())
+        h = float(self.height())
+        painter.fillRect(QRectF(0.0, 0.0, w, h), QColor("#0E1118"))
+        painter.setPen(QPen(QColor("#242A36"), 1.0))
+        painter.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), 5.0, 5.0)
+
+        by_round: dict[int, dict[str, Any]] = {}
+        max_r = 24
+        for rec in self._rounds:
+            rn = _as_int(rec.get("round_num"), 0)
+            if rn > 0:
+                by_round[rn] = rec
+                if rn > max_r:
+                    max_r = rn
+
+        total_slots = max(24, max_r)
+        pad_x = 12.0
+        half_gap = 26.0
+        usable_w = max(40.0, w - pad_x * 2.0 - half_gap)
+        cell_w = usable_w / float(total_slots)
+
+        mid_y = h * 0.5
+        painter.setPen(QPen(QColor("#202633"), 1.0))
+        painter.drawLine(QPointF(pad_x, mid_y), QPointF(w - pad_x, mid_y))
+
+        half_x = pad_x + 12.0 * cell_w + half_gap * 0.5
+        painter.setPen(QPen(QColor("#364054"), 1.0, Qt.PenStyle.DashLine))
+        painter.drawLine(QPointF(half_x, 5.0), QPointF(half_x, h - 5.0))
+        painter.setFont(_mono(7, True))
+        painter.setPen(QColor("#788396"))
+        painter.drawText(
+            QRectF(half_x - 14.0, mid_y - 6.0, 28.0, 12.0),
+            Qt.AlignmentFlag.AlignCenter,
+            "HALF",
+        )
+
+        for rnum in range(1, total_slots + 1):
+            offset_x = half_gap if rnum > 12 else 0.0
+            cx = pad_x + (rnum - 1) * cell_w + offset_x
+            cell_rect = QRectF(cx + 1.5, 3.0, max(10.0, cell_w - 3.0), h - 6.0)
+
+            is_cur = rnum == self._current_round
+            if is_cur:
+                painter.setPen(QPen(QColor("#4C8BF5"), 1.2))
+                painter.setBrush(QBrush(QColor(76, 139, 245, 28)))
+                painter.drawRoundedRect(cell_rect, 3.0, 3.0)
+
+            rec = by_round.get(rnum)
+            winner = _as_text(rec.get("winner"), "").upper() if rec else ""
+            code = _as_text(rec.get("win_reason_code"), "") if rec else ""
+            if not code and rec:
+                low_r = _as_text(rec.get("reason"), "").lower()
+                if "bomb" in low_r or "explod" in low_r:
+                    code = "B"
+                elif "defus" in low_r:
+                    code = "D"
+                elif "time" in low_r or "sav" in low_r:
+                    code = "T"
+                else:
+                    code = "E"
+
+            if winner == "CT":
+                top_box = QRectF(cx + 3.0, 5.0, max(8.0, cell_w - 6.0), 15.0)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(QColor(83, 144, 217, 210)))
+                painter.drawRoundedRect(top_box, 2.5, 2.5)
+                painter.setFont(_mono(7, True))
+                painter.setPen(QColor("#0B0D11"))
+                painter.drawText(top_box, Qt.AlignmentFlag.AlignCenter, code or "E")
+            elif winner == "T":
+                bot_box = QRectF(cx + 3.0, h - 20.0, max(8.0, cell_w - 6.0), 15.0)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(QColor(212, 155, 56, 215)))
+                painter.drawRoundedRect(bot_box, 2.5, 2.5)
+                painter.setFont(_mono(7, True))
+                painter.setPen(QColor("#0B0D11"))
+                painter.drawText(bot_box, Qt.AlignmentFlag.AlignCenter, code or "E")
+
+            # Round number in center strip
+            painter.setFont(_mono(7, is_cur))
+            painter.setPen(QColor("#EDF0F5" if is_cur else "#6B7485"))
+            painter.drawText(
+                QRectF(cx, mid_y - 6.0, cell_w, 12.0),
+                Qt.AlignmentFlag.AlignCenter,
+                str(rnum),
+            )
+
+        painter.end()
+
+
 class TabScoreboard(QWidget):
-    """5v5 scoreboard with round history, team equipment values, and economy advice."""
+    """Authentic CS2 in-game 5v5 scoreboard with CT/T split tables and round strip."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._bus = EventBus.instance()
         self._payload: dict[str, Any] = {}
+        self._last_frame: dict[str, Any] = {}
+        self._ct_rows_data: list[dict[str, Any]] = []
+        self._t_rows_data: list[dict[str, Any]] = []
         self._build_ui()
         _connect(self._bus.sig_demo_loaded, self, TabScoreboard._on_demo_loaded)
         _connect(self._bus.sig_tick_changed, self, TabScoreboard._on_tick_changed)
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(8)
 
+        # Top Match Broadcast Header Bar
         header = QFrame()
         header.setObjectName("ScoreboardHeader")
         header.setStyleSheet(
-            f"QFrame#ScoreboardHeader {{ background-color: {COLOR_BG}; "
-            f"border: 1px solid {COLOR_BORDER}; border-radius: 6px; }}"
+            "QFrame#ScoreboardHeader { background-color: #12151C; "
+            "border: 1px solid #242A36; border-radius: 6px; }"
         )
-        header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(14, 10, 14, 10)
-        header_layout.setSpacing(12)
+        hl = QHBoxLayout(header)
+        hl.setContentsMargins(14, 8, 14, 8)
+        hl.setSpacing(12)
 
-        t_block = QVBoxLayout()
-        t_block.setSpacing(0)
-        self.lbl_t_name = _make_label("TERRORISTS", COLOR_T_SIDE, 9, True)
-        self.lbl_t_score = _make_label("0", COLOR_T_SIDE, 20, True)
-        self.lbl_t_equip = _make_label("EQUIP $0", COLOR_MUTED, 8)
-        t_block.addWidget(self.lbl_t_name)
-        t_block.addWidget(self.lbl_t_score)
-        t_block.addWidget(self.lbl_t_equip)
-        header_layout.addLayout(t_block)
+        left_box = QVBoxLayout()
+        left_box.setSpacing(1)
+        self.lbl_map_title = _make_label("MIRAGE", COLOR_TEXT, 11, True)
+        self.lbl_match_meta = _make_label("CS2 StratLab Match Replay", COLOR_MUTED, 8)
+        left_box.addWidget(self.lbl_map_title)
+        left_box.addWidget(self.lbl_match_meta)
+        hl.addLayout(left_box, stretch=1)
 
-        header_layout.addStretch(1)
-
-        center_block = QVBoxLayout()
-        center_block.setSpacing(2)
-        self.lbl_round = _make_label("ROUND 1", COLOR_TEXT, 10, True)
+        center_box = QHBoxLayout()
+        center_box.setSpacing(14)
+        self.lbl_ct_score = _make_label("0", COLOR_CT_SIDE, 22, True)
+        mid_meta = QVBoxLayout()
+        mid_meta.setSpacing(0)
+        self.lbl_round = _make_label("ROUND 1", COLOR_TEXT, 9, True)
         self.lbl_round.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_clock = _make_label("01:55", COLOR_MUTED, 9)
+        self.lbl_clock = _make_label("01:55", COLOR_MUTED, 9, True)
         self.lbl_clock.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mid_meta.addWidget(self.lbl_round)
+        mid_meta.addWidget(self.lbl_clock)
+        self.lbl_t_score = _make_label("0", COLOR_T_SIDE, 22, True)
+        center_box.addWidget(self.lbl_ct_score)
+        center_box.addLayout(mid_meta)
+        center_box.addWidget(self.lbl_t_score)
+        hl.addLayout(center_box)
+
+        right_box = QVBoxLayout()
+        right_box.setSpacing(1)
+        self.lbl_alive_count = _make_label("ALIVE  CT 5 vs 5 T", COLOR_TEXT, 9, True)
+        self.lbl_alive_count.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.lbl_bomb = _make_label("BOMB: CARRIED", COLOR_MUTED, 8)
-        self.lbl_bomb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_economy_advice = _make_label("ECONOMY: FULL BUY READY", COLOR_GREEN, 8, True)
-        self.lbl_economy_advice.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        center_block.addWidget(self.lbl_round)
-        center_block.addWidget(self.lbl_clock)
-        center_block.addWidget(self.lbl_bomb)
-        center_block.addWidget(self.lbl_economy_advice)
-        header_layout.addLayout(center_block)
-
-        header_layout.addStretch(1)
-
-        ct_block = QVBoxLayout()
-        ct_block.setSpacing(0)
-        self.lbl_ct_name = _make_label("COUNTER-TERRORISTS", COLOR_CT_SIDE, 9, True)
-        self.lbl_ct_name.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.lbl_ct_score = _make_label("0", COLOR_CT_SIDE, 20, True)
-        self.lbl_ct_score.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.lbl_ct_equip = _make_label("EQUIP $0", COLOR_MUTED, 8)
-        self.lbl_ct_equip.setAlignment(Qt.AlignmentFlag.AlignRight)
-        ct_block.addWidget(self.lbl_ct_name)
-        ct_block.addWidget(self.lbl_ct_score)
-        ct_block.addWidget(self.lbl_ct_equip)
-        header_layout.addLayout(ct_block)
-
+        self.lbl_bomb.setAlignment(Qt.AlignmentFlag.AlignRight)
+        right_box.addWidget(self.lbl_alive_count)
+        right_box.addWidget(self.lbl_bomb)
+        hl.addLayout(right_box, stretch=1)
         layout.addWidget(header)
 
-        # Round history ribbon
-        self.lbl_round_history = _make_label("ROUNDS: --", COLOR_MUTED, 8)
-        layout.addWidget(self.lbl_round_history)
+        # Counter-Terrorists Section (Top)
+        ct_hdr = self._make_team_banner("COUNTER-TERRORISTS", COLOR_CT_SIDE)
+        self.lbl_ct_equip = ct_hdr[1]
+        layout.addWidget(ct_hdr[0])
+        self.ct_table = self._create_team_table(COLOR_CT_SIDE)
+        self.ct_table.cellClicked.connect(lambda row, _col: self._on_row_clicked("CT", row))
+        layout.addWidget(self.ct_table)
 
-        self.table = QTableWidget(0, len(SCOREBOARD_COLUMNS))
-        self.table.setHorizontalHeaderLabels(list(SCOREBOARD_COLUMNS))
-        self.table.verticalHeader().setVisible(False)
-        self.table.setShowGrid(False)
-        self.table.setAlternatingRowColors(True)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.table.setStyleSheet(
-            f"QTableWidget {{ background-color: {COLOR_BG}; color: {COLOR_TEXT}; "
-            f"border: 1px solid {COLOR_BORDER}; border-radius: 6px; gridline-color: {COLOR_BORDER}; }}"
-            f"QHeaderView::section {{ background-color: {COLOR_PANEL}; color: {COLOR_MUTED}; "
-            "border: none; padding: 4px; font-family: Consolas; font-size: 9px; }"
+        # Center Authentic CS2 Round History Timeline Strip
+        self.round_strip = _RoundHistoryStrip(self)
+        layout.addWidget(self.round_strip)
+
+        # Terrorists Section (Bottom)
+        t_hdr = self._make_team_banner("TERRORISTS", COLOR_T_SIDE)
+        self.lbl_t_equip = t_hdr[1]
+        layout.addWidget(t_hdr[0])
+        self.t_table = self._create_team_table(COLOR_T_SIDE)
+        self.t_table.cellClicked.connect(lambda row, _col: self._on_row_clicked("T", row))
+        layout.addWidget(self.t_table)
+
+        hint = _make_label("Click any player row to pin in Inspector  |  Release TAB or press ESC to close", COLOR_MUTED, 8)
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(hint)
+
+    def _make_team_banner(self, title: str, accent_hex: str) -> tuple[QFrame, QLabel]:
+        bar = QFrame()
+        bar.setStyleSheet(
+            f"QFrame {{ background-color: #141923; border: 1px solid #242A36; "
+            f"border-left: 3px solid {accent_hex}; border-radius: 4px; }}"
         )
-        header_view = self.table.horizontalHeader()
-        header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for column in range(1, len(SCOREBOARD_COLUMNS)):
-            header_view.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
-        layout.addWidget(self.table, stretch=1)
+        rl = QHBoxLayout(bar)
+        rl.setContentsMargins(10, 4, 10, 4)
+        lbl_t = _make_label(title, accent_hex, 9, True)
+        lbl_eq = _make_label("BANK $0  |  EQUIP $0", COLOR_MUTED, 8, True)
+        rl.addWidget(lbl_t)
+        rl.addStretch(1)
+        rl.addWidget(lbl_eq)
+        return (bar, lbl_eq)
+
+    def _create_team_table(self, accent_hex: str) -> QTableWidget:
+        tbl = QTableWidget(0, len(SCOREBOARD_COLUMNS))
+        tbl.setHorizontalHeaderLabels(list(SCOREBOARD_COLUMNS))
+        tbl.verticalHeader().setVisible(False)
+        tbl.setShowGrid(False)
+        tbl.setAlternatingRowColors(False)
+        tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        tbl.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        tbl.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        tbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        tbl.setFixedHeight(162)
+        tbl.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        tbl.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        tbl.setStyleSheet(
+            "QTableWidget { background-color: #0E1118; color: #EDF0F5; "
+            "border: 1px solid #242A36; border-radius: 5px; font-family: Consolas; font-size: 10px; }"
+            "QTableWidget::item { padding: 2px 6px; border-bottom: 1px solid #171C26; }"
+            "QTableWidget::item:selected { background-color: #1C273A; color: #EDF0F5; }"
+            "QHeaderView::section { background-color: #12151C; color: #7C8799; "
+            f"border: none; border-bottom: 1px solid #242A36; padding: 4px 6px; font-family: Consolas; font-size: 9px; font-weight: bold; }}"
+        )
+        hv = tbl.horizontalHeader()
+        widths = (70, 0, 74, 44, 44, 44, 54, 58, 58)
+        for col_idx, col_w in enumerate(widths):
+            if col_idx == 1:
+                hv.setSectionResizeMode(col_idx, QHeaderView.ResizeMode.Stretch)
+            else:
+                hv.setSectionResizeMode(col_idx, QHeaderView.ResizeMode.Fixed)
+                tbl.setColumnWidth(col_idx, col_w)
+        return tbl
+
+    def _on_row_clicked(self, side: str, row: int) -> None:
+        rows_data = self._ct_rows_data if side == "CT" else self._t_rows_data
+        if 0 <= row < len(rows_data):
+            self._bus.sig_player_pinned.emit(dict(rows_data[row]))
+
+    @staticmethod
+    def _pretty_map_name(map_raw: str) -> str:
+        low = map_raw.strip().lower()
+        if low == "de_dust2":
+            return "DUST II"
+        return low.replace("de_", "").replace("_", " ").upper()
 
     def _on_demo_loaded(self, payload: dict[str, Any]) -> None:
         if not isinstance(payload, dict):
             return
         self._payload = payload
-        history = payload.get("rounds_history", [])
-        if isinstance(history, list) and history:
-            tags = [
-                f"R{_as_int(r.get('round_num'))}:{_as_text(r.get('winner'), '?')}"
-                for r in history[:24]
-                if isinstance(r, dict)
-            ]
-            self.lbl_round_history.setText("ROUNDS: " + "  ".join(tags))
+        map_raw = _as_text(payload.get("map_name"), "de_mirage")
+        pretty = self._pretty_map_name(map_raw)
+        self.lbl_map_title.setText(f"{pretty}  ({map_raw})")
+        demo_path = _as_text(payload.get("demo_path"), "")
+        if demo_path:
+            self.lbl_match_meta.setText(Path(demo_path).name)
+        else:
+            self.lbl_match_meta.setText("Offline Tactical Sandbox")
+
         frames = payload.get("frames", [])
         if isinstance(frames, list) and frames and isinstance(frames[0], dict):
             self._render(frames[0])
             return
-        self.table.setRowCount(0)
+        self.ct_table.setRowCount(0)
+        self.t_table.setRowCount(0)
 
     def _on_tick_changed(self, frame: dict[str, Any]) -> None:
         if isinstance(frame, dict):
+            self._last_frame = frame
             self._render(frame)
 
-    def _render(self, frame: dict[str, Any]) -> None:
-        self.lbl_t_score.setText(str(_as_int(frame.get("t_score"))))
-        self.lbl_ct_score.setText(str(_as_int(frame.get("ct_score"))))
-        self.lbl_round.setText(f"ROUND {_as_int(frame.get('round_num'), 1)}")
-        self.lbl_clock.setText(_format_clock(_as_float(frame.get("time_remaining_sec"))))
-        bomb_state = _as_text(frame.get("bomb_state"), "carried").upper()
-        bomb_color = COLOR_RED if bomb_state in ("PLANTED", "EXPLODED") else COLOR_MUTED
-        if bomb_state == "DEFUSED":
-            bomb_color = COLOR_GREEN
-        self.lbl_bomb.setText(f"BOMB: {bomb_state}")
-        self.lbl_bomb.setStyleSheet(
-            f"color: {bomb_color}; background: transparent; border: none;"
-        )
+    def sync_frame(self, frame: dict[str, Any], payload: dict[str, Any] | None = None) -> None:
+        """Explicitly refresh scoreboard for the given frame and match payload."""
+        if payload is not None and isinstance(payload, dict):
+            self._payload = payload
+            map_raw = _as_text(payload.get("map_name"), "de_mirage")
+            pretty = self._pretty_map_name(map_raw)
+            self.lbl_map_title.setText(f"{pretty}  ({map_raw})")
+            demo_path = _as_text(payload.get("demo_path"), "")
+            self.lbl_match_meta.setText(Path(demo_path).name if demo_path else "Offline Tactical Sandbox")
+        if isinstance(frame, dict):
+            self._last_frame = frame
+            self._render(frame)
 
-        players = _ordered_players(frame.get("players", []))
-        t_equip = 0
-        ct_equip = 0
-        t_money = 0
-        ct_money = 0
-        for p in players:
-            eq = _estimate_player_equip_value(p)
-            mon = _as_int(p.get("money"))
-            if _as_text(p.get("side"), "T").upper() == "CT":
-                ct_equip += eq
-                ct_money += mon
-            else:
-                t_equip += eq
-                t_money += mon
-        self.lbl_t_equip.setText(f"EQUIP ${t_equip:,}")
-        self.lbl_ct_equip.setText(f"EQUIP ${ct_equip:,}")
+    @staticmethod
+    def _sort_team_players(team_players: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Sort players descending by DMG then K using core.ds_library.quick_sort."""
+        wrapped: list[dict[str, Any]] = []
+        for p in team_players:
+            dmg = _as_int(p.get("damage_total"), int(round(_as_float(p.get("adr"), 0.0))))
+            kills = _as_int(p.get("kills"), 0)
+            wrapped.append({"_rank": dmg * 1000 + kills, "_p": p})
+        ordered = _quick_sort_dicts(wrapped, key_name="_rank", descending=True)
+        return [entry["_p"] for entry in ordered]
 
-        # Concise economy advisor callout
-        if t_money < 10000 and t_equip < 10000:
-            self.lbl_economy_advice.setText("ADVISOR: T ECO / SAVE RECOMMENDED")
-            self.lbl_economy_advice.setStyleSheet(f"color: {COLOR_AMBER}; background: transparent; border: none;")
-        elif ct_money < 10000 and ct_equip < 10000:
-            self.lbl_economy_advice.setText("ADVISOR: CT ECO / SAVE RECOMMENDED")
-            self.lbl_economy_advice.setStyleSheet(f"color: {COLOR_CYAN}; background: transparent; border: none;")
-        else:
-            self.lbl_economy_advice.setText("ADVISOR: FULL BUY WINDOW")
-            self.lbl_economy_advice.setStyleSheet(f"color: {COLOR_GREEN}; background: transparent; border: none;")
-
-        self.table.setRowCount(len(players))
-        for row, player in enumerate(players):
-            side = _as_text(player.get("side"), "T").upper()
-            color = _side_color(side)
-            hp = _as_int(player.get("hp"))
+    def _populate_table(self, table: QTableWidget, team_players: list[dict[str, Any]], side: str) -> None:
+        table.setRowCount(len(team_players))
+        side_color = COLOR_CT_SIDE if side == "CT" else COLOR_T_SIDE
+        for row_idx, player in enumerate(team_players):
+            hp = _as_int(player.get("hp"), 0)
             alive = bool(player.get("is_alive", hp > 0))
+            armor = _as_int(player.get("armor"), 0)
+            has_helmet = bool(player.get("has_helmet", False))
+            has_defuser = bool(player.get("has_defuser", False))
+            has_c4 = bool(player.get("has_c4", False))
+
+            if not alive:
+                status_txt = "X"
+            else:
+                tags: list[str] = []
+                if has_helmet:
+                    tags.append("K+H")
+                elif armor > 0:
+                    tags.append("KEV")
+                if side == "CT" and has_defuser:
+                    tags.append("DEF")
+                if side == "T" and has_c4:
+                    tags.append("C4")
+                status_txt = " ".join(tags) if tags else f"{hp}HP"
+
+            name_txt = _as_text(player.get("name"), "Unknown")
+            if side == "T" and has_c4 and alive:
+                name_txt = f"{name_txt}  [C4]"
+
+            money = _as_int(player.get("money"), 0)
+            kills = _as_int(player.get("kills"), 0)
+            deaths = _as_int(player.get("deaths"), 0)
+            assists = _as_int(player.get("assists"), 0)
+            hs_pct = _as_float(player.get("hs_pct"), 0.0)
+            adr = _as_float(player.get("adr"), 0.0)
+            dmg = _as_int(player.get("damage_total"), 0)
+            if dmg == 0 and adr > 0.0:
+                dmg = int(round(adr * max(1, _as_int(self._last_frame.get("round_num"), 1))))
+
             values = (
-                _as_text(player.get("name"), "unknown"),
-                side,
-                str(_as_int(player.get("kills"))),
-                str(_as_int(player.get("deaths"))),
-                str(_as_int(player.get("assists"))),
-                f"{_as_float(player.get('adr')):.1f}",
-                f"{_as_float(player.get('hs_pct')):.0f}",
-                f"${_as_int(player.get('money'))}",
-                str(hp) if alive else "-",
+                status_txt,
+                name_txt,
+                f"${money:,}",
+                str(kills),
+                str(deaths),
+                str(assists),
+                f"{hs_pct:.0f}%",
+                str(dmg),
+                f"{adr:.1f}",
             )
-            for column, text in enumerate(values):
+            for col_idx, text in enumerate(values):
                 item = QTableWidgetItem(text)
-                item.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                if column == 0:
+                item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                if col_idx == 1:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
                 else:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                if column == 1:
-                    item.setForeground(QBrush(QColor(color)))
-                elif column == 7:
-                    item.setForeground(QBrush(QColor(COLOR_GREEN)))
-                elif column == 8 and alive:
-                    item.setForeground(QBrush(QColor(self._hp_color(hp))))
-                elif not alive:
-                    item.setForeground(QBrush(QColor(COLOR_MUTED)))
-                self.table.setItem(row, column, item)
-            self.table.setRowHeight(row, 22)
 
-    @staticmethod
-    def _hp_color(hp: int) -> str:
-        if hp >= 60:
-            return COLOR_GREEN
-        if hp >= 25:
-            return COLOR_AMBER
-        return COLOR_RED
+                if not alive:
+                    item.setForeground(QBrush(QColor("#6B7485")))
+                elif col_idx == 0:
+                    if "C4" in status_txt:
+                        item.setForeground(QBrush(QColor(COLOR_RED)))
+                    elif "DEF" in status_txt:
+                        item.setForeground(QBrush(QColor(COLOR_CT_SIDE)))
+                    else:
+                        item.setForeground(QBrush(QColor(COLOR_GREEN)))
+                elif col_idx == 1:
+                    item.setForeground(QBrush(QColor("#EDF0F5")))
+                elif col_idx == 2:
+                    item.setForeground(QBrush(QColor(COLOR_GREEN)))
+                elif col_idx in (3, 7, 8):
+                    item.setForeground(QBrush(QColor(side_color if col_idx == 7 else "#EDF0F5")))
+                else:
+                    item.setForeground(QBrush(QColor("#B8C2D1")))
+                table.setItem(row_idx, col_idx, item)
+            table.setRowHeight(row_idx, 25)
+
+    def _render(self, frame: dict[str, Any]) -> None:
+        t_score = _as_int(frame.get("t_score"), 0)
+        ct_score = _as_int(frame.get("ct_score"), 0)
+        round_num = _as_int(frame.get("round_num"), 1)
+        self.lbl_ct_score.setText(str(ct_score))
+        self.lbl_t_score.setText(str(t_score))
+        self.lbl_round.setText(f"ROUND {round_num}")
+
+        bomb_state = _as_text(frame.get("bomb_state"), "carried").upper()
+        if bomb_state == "PLANTED":
+            b_rem = _as_float(frame.get("bomb_time_left"), _as_float(frame.get("time_remaining_sec"), 0.0))
+            self.lbl_clock.setText(f"C4 {b_rem:.1f}s")
+            self.lbl_clock.setStyleSheet(f"color: {COLOR_RED}; background: transparent; border: none;")
+        else:
+            self.lbl_clock.setText(_format_clock(_as_float(frame.get("time_remaining_sec"), 0.0)))
+            self.lbl_clock.setStyleSheet(f"color: {COLOR_MUTED}; background: transparent; border: none;")
+
+        bomb_color = COLOR_RED if bomb_state in ("PLANTED", "EXPLODED") else (COLOR_GREEN if bomb_state == "DEFUSED" else COLOR_MUTED)
+        self.lbl_bomb.setText(f"BOMB: {bomb_state}")
+        self.lbl_bomb.setStyleSheet(f"color: {bomb_color}; background: transparent; border: none;")
+
+        raw_players = [p for p in frame.get("players", []) if isinstance(p, dict)]
+        ct_players = self._sort_team_players([p for p in raw_players if _as_text(p.get("side"), "").upper() == "CT"])
+        t_players = self._sort_team_players([p for p in raw_players if _as_text(p.get("side"), "").upper() == "T"])
+        self._ct_rows_data = ct_players
+        self._t_rows_data = t_players
+
+        ct_alive = sum(1 for p in ct_players if bool(p.get("is_alive", _as_int(p.get("hp")) > 0)))
+        t_alive = sum(1 for p in t_players if bool(p.get("is_alive", _as_int(p.get("hp")) > 0)))
+        self.lbl_alive_count.setText(f"ALIVE  CT {ct_alive} vs {t_alive} T")
+
+        ct_bank = sum(_as_int(p.get("money"), 0) for p in ct_players)
+        t_bank = sum(_as_int(p.get("money"), 0) for p in t_players)
+        ct_equip = sum(_estimate_player_equip_value(p) for p in ct_players)
+        t_equip = sum(_estimate_player_equip_value(p) for p in t_players)
+        self.lbl_ct_equip.setText(f"BANK ${ct_bank:,}  |  EQUIP ${ct_equip:,}")
+        self.lbl_t_equip.setText(f"BANK ${t_bank:,}  |  EQUIP ${t_equip:,}")
+
+        self._populate_table(self.ct_table, ct_players, "CT")
+        self._populate_table(self.t_table, t_players, "T")
+
+        history = self._payload.get("rounds_history", []) if isinstance(self._payload, dict) else []
+        self.round_strip.set_history(history if isinstance(history, list) else [], round_num)
 
     def row_count(self) -> int:
-        return self.table.rowCount()
+        return self.ct_table.rowCount() + self.t_table.rowCount()
 
     def score_text(self) -> str:
         return f"{self.lbl_t_score.text()} - {self.lbl_ct_score.text()}"
 
 
 class TabScoreboardModal(QDialog):
-    """Semi-transparent centered 5v5 scoreboard overlay toggled by TAB."""
+    """Authentic translucent CS2 TAB scoreboard overlay (supports hold or tap toggle)."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.resize(680, 420)
+        self.resize(840, 576)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         container = QFrame()
         container.setStyleSheet(
-            f"QFrame {{ background-color: rgba(13, 17, 23, 235); "
-            f"border: 1px solid {COLOR_CYAN}; border-radius: 10px; }}"
+            "QFrame { background-color: rgba(11, 13, 18, 238); "
+            "border: 1px solid #2A3140; border-radius: 10px; }"
         )
         inner = QVBoxLayout(container)
-        inner.setContentsMargins(6, 6, 6, 6)
+        inner.setContentsMargins(4, 4, 4, 4)
         self.scoreboard = TabScoreboard(container)
         inner.addWidget(self.scoreboard)
         layout.addWidget(container)
 
-    def toggle_modal(self) -> None:
+    def _center_on_parent(self) -> None:
+        if self.parentWidget() is not None:
+            geo = self.parentWidget().geometry()
+            self.move(
+                geo.center().x() - self.width() // 2,
+                geo.center().y() - self.height() // 2,
+            )
+
+    def open_modal(self, frame: dict[str, Any] | None = None, payload: dict[str, Any] | None = None) -> None:
+        if frame is not None:
+            self.scoreboard.sync_frame(frame, payload)
+        self._center_on_parent()
+        self.show()
+        self.raise_()
+
+    def close_modal(self) -> None:
         if self.isVisible():
             self.hide()
+
+    def toggle_modal(self) -> None:
+        if self.isVisible():
+            self.close_modal()
         else:
-            if self.parentWidget() is not None:
-                geo = self.parentWidget().geometry()
-                self.move(
-                    geo.center().x() - self.width() // 2,
-                    geo.center().y() - self.height() // 2,
-                )
-            self.show()
-            self.raise_()
+            self.open_modal()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        if event.key() in (Qt.Key.Key_Tab, Qt.Key.Key_Escape):
-            self.hide()
+        if event.key() == Qt.Key.Key_Escape:
+            self.close_modal()
             return
         super().keyPressEvent(event)
 
 
 # ---------------------------------------------------------------------------
-# KillfeedOverlay / KillfeedWidget (TaskQueue max 5, 5s auto-expire, vector icons)
+# Tick-Synchronized CS2 Broadcast KillfeedWidget
 # ---------------------------------------------------------------------------
 
 
 class KillfeedWidget(QFrame):
-    """Transparent HUD elimination feed backed by TaskQueue with vector icons."""
+    """Deterministic tick-synchronized CS2 killfeed overlay (scrub & jump safe)."""
+
+    WINDOW_SEC: float = 5.5
 
     def __init__(
         self,
@@ -2424,102 +2690,171 @@ class KillfeedWidget(QFrame):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("KillfeedWidget")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setStyleSheet("QFrame#KillfeedWidget { background: transparent; border: none; }")
         self._bus = EventBus.instance()
         self._max_rows = max(1, int(max_rows))
-        self._auto_expire_sec = max(0.0, float(auto_expire_sec))
-        self._queue: TaskQueue = TaskQueue(max_items=self._max_rows)
-        self._seen: set[tuple[int, str, str, str]] = set()
+        self._window_sec = max(1.0, float(auto_expire_sec) if auto_expire_sec > 0.0 else self.WINDOW_SEC)
+        self._all_kills: list[dict[str, Any]] = []
+        self._kill_ticks: list[int] = []
+        self._kills_cache_id: int = -1
+        self._kills_cache_len: int = -1
+        self._tick_rate: float = 64.0
+        self._active_entries: list[dict[str, Any]] = []
+        self._rendered_signature: tuple[tuple[int, str, str, str], ...] = ()
         self._build_ui()
         _connect(self._bus.sig_demo_loaded, self, KillfeedWidget._on_demo_loaded)
         _connect(self._bus.sig_tick_changed, self, KillfeedWidget._on_tick_changed)
 
-        self._expire_timer = QTimer(self)
-        self._expire_timer.setInterval(500)
-        self._expire_timer.timeout.connect(self._expire_old_entries)
-        if self._auto_expire_sec > 0.0:
-            self._expire_timer.start()
-
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
-        title = _make_label("KILLFEED", COLOR_MUTED, 9, True)
-        layout.addWidget(title)
         self._rows = QVBoxLayout()
-        self._rows.setSpacing(3)
+        self._rows.setContentsMargins(0, 0, 0, 0)
+        self._rows.setSpacing(4)
+        self._rows.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
         layout.addLayout(self._rows)
-        self._refresh_rows()
+        self.hide()
 
     def clear(self) -> None:
-        """Clear all killfeed rows and deduplication history."""
-        self._queue.clear()
-        self._seen.clear()
-        self._refresh_rows()
+        """Clear killfeed entries and cached demo kills."""
+        self._all_kills = []
+        self._kill_ticks = []
+        self._kills_cache_id = -1
+        self._kills_cache_len = -1
+        self._active_entries = []
+        self._rendered_signature = ()
+        self._rebuild_rows([])
+
+    def _sync_kill_ticks_index(self, all_kills: list[dict[str, Any]]) -> None:
+        if id(all_kills) == self._kills_cache_id and len(all_kills) == self._kills_cache_len:
+            return
+        self._kill_ticks = [_as_int(k.get("tick"), 0) for k in all_kills if isinstance(k, dict)]
+        self._kills_cache_id = id(all_kills)
+        self._kills_cache_len = len(all_kills)
+
+    def update_for_tick(
+        self,
+        current_tick: int,
+        current_round: int,
+        all_kills: list[dict[str, Any]],
+        tick_rate: float = 64.0,
+    ) -> list[dict[str, Any]]:
+        """Deterministically compute and render active kills for (current_tick, current_round)."""
+        if not all_kills:
+            if self._active_entries:
+                self._active_entries = []
+                self._rendered_signature = ()
+                self._rebuild_rows([])
+            return []
+
+        self._sync_kill_ticks_index(all_kills)
+        if not self._kill_ticks:
+            self._active_entries = []
+            self._rendered_signature = ()
+            self._rebuild_rows([])
+            return []
+
+        window_ticks = int(round(self.WINDOW_SEC * max(1.0, float(tick_rate))))
+        min_tick = int(current_tick) - window_ticks
+        max_tick = int(current_tick)
+
+        # Binary search to locate current_tick neighborhood in O(log K)
+        pivot = _binary_search_index(self._kill_ticks, max_tick)
+        # Advance pivot rightward while duplicate/equal ticks <= max_tick
+        end_idx = pivot
+        total_k = len(all_kills)
+        while end_idx + 1 < total_k and self._kill_ticks[end_idx + 1] <= max_tick:
+            end_idx += 1
+        while end_idx >= 0 and self._kill_ticks[end_idx] > max_tick:
+            end_idx -= 1
+
+        matched: list[dict[str, Any]] = []
+        idx = end_idx
+        while idx >= 0 and self._kill_ticks[idx] >= min_tick:
+            rec = all_kills[idx]
+            if isinstance(rec, dict) and _as_int(rec.get("round_num"), -1) == int(current_round):
+                matched.append(rec)
+                if len(matched) >= self._max_rows:
+                    break
+            idx -= 1
+
+        # Reverse so chronological order runs top-to-bottom (oldest at top, newest at bottom)
+        matched.reverse()
+        self._active_entries = matched
+
+        sig = tuple(
+            (
+                _as_int(k.get("tick"), 0),
+                _as_text(k.get("attacker_name"), ""),
+                _as_text(k.get("victim_name"), ""),
+                _as_text(k.get("weapon"), ""),
+            )
+            for k in matched
+        )
+        if sig != self._rendered_signature:
+            self._rendered_signature = sig
+            self._rebuild_rows(matched)
+        return list(matched)
 
     def _on_demo_loaded(self, payload: dict[str, Any]) -> None:
         if not isinstance(payload, dict):
             return
         self.clear()
+        kills = payload.get("kills", [])
+        if isinstance(kills, list):
+            self._all_kills = [dict(k) for k in kills if isinstance(k, dict)]
+            self._sync_kill_ticks_index(self._all_kills)
+        self._tick_rate = max(1.0, _as_float(payload.get("tickrate"), 64.0))
 
     def _on_tick_changed(self, frame: dict[str, Any]) -> None:
         if not isinstance(frame, dict):
             return
-        tick = _as_int(frame.get("tick"))
+        tick = _as_int(frame.get("tick"), 0)
         round_num = _as_int(frame.get("round_num"), 1)
+        if self._all_kills:
+            self.update_for_tick(tick, round_num, self._all_kills, self._tick_rate)
+            return
+
+        # Standalone fallback when no MatchPayloadDict["kills"] was supplied
         events = frame.get("combat_events", [])
         if not isinstance(events, list):
             return
         names = _names_by_id(frame)
         sides = _sides_by_id(frame)
-        now = time.monotonic()
-        added = False
-        for event in events:
-            if not isinstance(event, dict):
+        fallback_kills: list[dict[str, Any]] = []
+        for ev in events:
+            if not isinstance(ev, dict) or _as_text(ev.get("type")) != "player_death":
                 continue
-            if _as_text(event.get("type")) != "player_death":
-                continue
-            if event.get("is_new_kill") is False:
-                continue
-            attacker_id = _as_text(event.get("attacker_id"), "world")
-            victim_id = _as_text(event.get("victim_id"), "world")
-            weapon = _as_text(event.get("weapon"), "unknown")
-            key = (round_num, attacker_id, victim_id, weapon)
-            if key in self._seen:
-                continue
-            self._seen.add(key)
-            self._queue.enqueue(
+            a_id = _as_text(ev.get("attacker_id"), "")
+            v_id = _as_text(ev.get("victim_id"), "")
+            fallback_kills.append(
                 {
                     "tick": tick,
                     "round_num": round_num,
-                    "attacker": _as_text(event.get("attacker_name")) or names.get(attacker_id, attacker_id or "world"),
-                    "victim": _as_text(event.get("victim_name")) or names.get(victim_id, victim_id or "world"),
-                    "weapon": weapon,
-                    "headshot": bool(event.get("headshot", False)),
-                    "attacker_color": _side_color(sides.get(attacker_id, "T")),
-                    "victim_color": _side_color(sides.get(victim_id, "CT")),
-                    "created_at": now,
+                    "attacker_name": _as_text(ev.get("attacker_name")) or names.get(a_id, a_id or "World"),
+                    "attacker_side": sides.get(a_id, "T"),
+                    "assister_name": _as_text(ev.get("assister_name"), ""),
+                    "assisted_flash": bool(ev.get("assisted_flash", False)),
+                    "victim_name": _as_text(ev.get("victim_name")) or names.get(v_id, v_id or "Unknown"),
+                    "victim_side": sides.get(v_id, "CT"),
+                    "weapon": _as_text(ev.get("weapon"), "WEAPON").upper(),
+                    "headshot": bool(ev.get("headshot", False)),
+                    "penetrated": bool(ev.get("penetrated", False)),
+                    "thru_smoke": bool(ev.get("thru_smoke", False)),
+                    "noscope": bool(ev.get("noscope", False)),
+                    "attacker_blind": bool(ev.get("attacker_blind", False)),
                 }
             )
-            added = True
-        if added:
-            self._refresh_rows()
+        if fallback_kills:
+            self.update_for_tick(tick, round_num, fallback_kills, self._tick_rate)
+        elif self._active_entries:
+            self._active_entries = []
+            self._rendered_signature = ()
+            self._rebuild_rows([])
 
-    def _expire_old_entries(self) -> None:
-        if self._auto_expire_sec <= 0.0 or self._queue.is_empty():
-            return
-        now = time.monotonic()
-        removed = False
-        while not self._queue.is_empty():
-            head = self._queue.peek()
-            if isinstance(head, dict) and now - _as_float(head.get("created_at"), now) >= self._auto_expire_sec:
-                self._queue.dequeue()
-                removed = True
-            else:
-                break
-        if removed:
-            self._refresh_rows()
-
-    def _refresh_rows(self) -> None:
+    def _rebuild_rows(self, entries: list[dict[str, Any]]) -> None:
         while self._rows.count() > 0:
             item = self._rows.takeAt(0)
             widget = item.widget() if item is not None else None
@@ -2527,44 +2862,95 @@ class KillfeedWidget(QFrame):
                 widget.setParent(None)
                 widget.deleteLater()
 
-        entries = self._queue.to_list()
         if not entries:
-            self._rows.addWidget(_make_label("WAITING FOR COMBAT EVENTS", COLOR_MUTED, 9))
+            self.hide()
             return
 
-        for entry in entries[::-1]:
-            row_frame = QFrame()
-            row_frame.setStyleSheet(
-                f"QFrame {{ background-color: rgba(13, 17, 23, 210); "
-                f"border: 1px solid {COLOR_BORDER}; border-radius: 4px; }}"
+        for entry in entries:
+            a_side = _as_text(entry.get("attacker_side"), "").upper()
+            v_side = _as_text(entry.get("victim_side"), "").upper()
+            a_col = COLOR_T_SIDE if a_side == "T" else (COLOR_CT_SIDE if a_side == "CT" else COLOR_TEXT)
+            v_col = COLOR_T_SIDE if v_side == "T" else (COLOR_CT_SIDE if v_side == "CT" else COLOR_TEXT)
+            stripe = a_col if a_side in ("T", "CT") else "#364054"
+
+            pill = QFrame()
+            pill.setStyleSheet(
+                "QFrame { background-color: rgba(15, 18, 25, 218); "
+                f"border: 1px solid #2A3140; border-right: 3px solid {stripe}; border-radius: 5px; }}"
             )
-            row = QHBoxLayout(row_frame)
-            row.setContentsMargins(6, 3, 6, 3)
-            row.setSpacing(6)
+            rl = QHBoxLayout(pill)
+            rl.setContentsMargins(9, 4, 9, 4)
+            rl.setSpacing(6)
 
-            row.addWidget(_make_label(str(entry.get("attacker", "")), str(entry.get("attacker_color", COLOR_TEXT)), 9, True))
+            attacker_name = _as_text(entry.get("attacker_name"), "World")
+            rl.addWidget(_make_label(attacker_name, a_col, 9, True))
 
-            w_icon = QLabel()
-            w_icon.setPixmap(make_vector_icon("weapon", COLOR_MUTED, 14).pixmap(14, 14))
-            w_icon.setStyleSheet("background: transparent; border: none;")
-            row.addWidget(w_icon)
-            row.addWidget(_make_label(str(entry.get("weapon", "")), COLOR_MUTED, 8))
+            assister_name = _as_text(entry.get("assister_name"), "")
+            if assister_name:
+                rl.addWidget(_make_label("+", COLOR_MUTED, 8, True))
+                if bool(entry.get("assisted_flash", False)):
+                    fl_badge = _make_label("FLASH", "#E6D27A", 7, True)
+                    fl_badge.setStyleSheet(
+                        "background-color: rgba(230, 210, 122, 32); color: #E6D27A; "
+                        "border: 1px solid rgba(230, 210, 122, 95); border-radius: 3px; padding: 0px 3px;"
+                    )
+                    rl.addWidget(fl_badge)
+                rl.addWidget(_make_label(assister_name, a_col, 8, False))
 
-            if bool(entry.get("headshot")):
+            wpn_lbl = _make_label(_as_text(entry.get("weapon"), "WEAPON").upper(), "#C7D0DF", 8, True)
+            wpn_lbl.setStyleSheet(
+                "background-color: rgba(255, 255, 255, 14); color: #C7D0DF; "
+                "border: 1px solid #2A3140; border-radius: 3px; padding: 1px 5px;"
+            )
+            rl.addWidget(wpn_lbl)
+
+            if bool(entry.get("headshot", False)):
                 hs_icon = QLabel()
-                hs_icon.setPixmap(make_vector_icon("headshot", COLOR_RED, 13).pixmap(13, 13))
+                hs_icon.setPixmap(make_vector_icon("headshot", COLOR_RED, 12).pixmap(12, 12))
                 hs_icon.setStyleSheet("background: transparent; border: none;")
-                row.addWidget(hs_icon)
+                rl.addWidget(hs_icon)
+                hs_lbl = _make_label("HS", COLOR_RED, 7, True)
+                hs_lbl.setStyleSheet(
+                    "background-color: rgba(217, 75, 75, 34); color: #D94B4B; "
+                    "border: 1px solid rgba(217, 75, 75, 110); border-radius: 3px; padding: 0px 3px;"
+                )
+                rl.addWidget(hs_lbl)
 
-            row.addWidget(_make_label(str(entry.get("victim", "")), str(entry.get("victim_color", COLOR_TEXT)), 9, True))
-            row.addStretch(1)
-            self._rows.addWidget(row_frame)
+            for flag_key, tag_txt in (
+                ("penetrated", "WB"),
+                ("thru_smoke", "SMK"),
+                ("noscope", "NS"),
+                ("attacker_blind", "BLIND"),
+            ):
+                if bool(entry.get(flag_key, False)):
+                    tag_lbl = _make_label(tag_txt, "#DCE2EC", 7, True)
+                    tag_lbl.setStyleSheet(
+                        "background-color: rgba(148, 158, 174, 28); color: #DCE2EC; "
+                        "border: 1px solid #364054; border-radius: 3px; padding: 0px 3px;"
+                    )
+                    rl.addWidget(tag_lbl)
+
+            victim_name = _as_text(entry.get("victim_name"), "Unknown")
+            rl.addWidget(_make_label(victim_name, v_col, 9, True))
+
+            self._rows.addWidget(pill, 0, Qt.AlignmentFlag.AlignRight)
+
+        self.adjustSize()
+        self.reposition_top_right()
+        self.show()
+        self.raise_()
+
+    def reposition_top_right(self) -> None:
+        parent = self.parentWidget()
+        if parent is not None:
+            x = max(12, parent.width() - self.width() - 14)
+            self.move(x, 14)
 
     def entry_count(self) -> int:
-        return self._queue.size()
+        return len(self._active_entries)
 
     def entries(self) -> list[dict[str, Any]]:
-        return [dict(item) for item in self._queue.to_list() if isinstance(item, dict)]
+        return [dict(item) for item in self._active_entries]
 
 
 KillfeedOverlay = KillfeedWidget

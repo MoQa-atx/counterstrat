@@ -649,7 +649,10 @@ def generate_mock_mirage_match(override_map: str = "de_mirage") -> dict[str, Any
                     if (sid == "76561198000000006" and 94 <= f_idx <= 114) else 0.0,
                     "is_alive": is_alive,
                     "kills": int(p_def["kills"]), "deaths": int(p_def["deaths"]) + (0 if is_alive else 1),
-                    "assists": int(p_def["assists"]), "adr": float(p_def["adr"]),
+                    "assists": int(p_def["assists"]),
+                    "damage_total": int(round(float(p_def["adr"]) * 16.0)),
+                    "headshots": int(round(int(p_def["kills"]) * float(p_def["hs_pct"]) / 100.0)),
+                    "adr": float(p_def["adr"]),
                     "hs_pct": float(p_def["hs_pct"]),
                     "enemy_blind_sec_total": 12.4 if sid == "76561198000000002" else 6.5,
                     "friendly_flashes_total": 1 if (sid == "76561198000000002" and f_idx >= 96) else 0,
@@ -731,11 +734,90 @@ def generate_mock_mirage_match(override_map: str = "de_mirage") -> dict[str, Any
             frame_dict["bomb_y"] = -1820.0
         frames.append(frame_dict)
 
+    sandbox_kills: list[dict[str, Any]] = [
+        {
+            "tick": base_tick + 75 * 4,
+            "round_num": 16,
+            "attacker_id": "76561198000000003",
+            "attacker_name": "broky",
+            "attacker_side": "T",
+            "assister_id": "76561198000000002",
+            "assister_name": "rain",
+            "assisted_flash": True,
+            "victim_id": "76561198000000008",
+            "victim_name": "w0nderful",
+            "victim_side": "CT",
+            "weapon": "AWP",
+            "headshot": True,
+            "penetrated": False,
+            "thru_smoke": False,
+            "noscope": False,
+            "attacker_blind": False,
+        },
+        {
+            "tick": base_tick + 115 * 4,
+            "round_num": 16,
+            "attacker_id": "76561198000000004",
+            "attacker_name": "ropz",
+            "attacker_side": "T",
+            "assister_id": "76561198000000001",
+            "assister_name": "karrigan",
+            "assisted_flash": False,
+            "victim_id": "76561198000000007",
+            "victim_name": "jL",
+            "victim_side": "CT",
+            "weapon": "AK-47",
+            "headshot": True,
+            "penetrated": False,
+            "thru_smoke": True,
+            "noscope": False,
+            "attacker_blind": False,
+        },
+    ]
+
+    sandbox_history: list[dict[str, Any]] = []
+    hist_seq = (
+        ("CT", "E"), ("CT", "D"), ("T", "B"), ("CT", "E"), ("CT", "T"), ("T", "E"),
+        ("T", "B"), ("CT", "D"), ("T", "E"), ("CT", "E"), ("T", "B"), ("CT", "E"),
+        ("T", "E"), ("CT", "D"), ("T", "B"), ("T", "B"),
+    )
+    t_s = ct_s = 0
+    t_ls = ct_ls = 0
+    for idx_r, (win_side, r_code) in enumerate(hist_seq, start=1):
+        if idx_r in (1, 13):
+            t_ls = ct_ls = 0
+        if win_side == "T":
+            t_s += 1
+        else:
+            ct_s += 1
+        sandbox_history.append(
+            {
+                "round_num": idx_r,
+                "start_tick": base_tick if idx_r == 16 else max(0, base_tick - (16 - idx_r) * 3200),
+                "winner": win_side,
+                "win_reason_code": r_code,
+                "reason": "Bomb Exploded" if r_code == "B" else ("Bomb Defused" if r_code == "D" else ("Time Expired" if r_code == "T" else "Elimination")),
+                "t_score": t_s,
+                "ct_score": ct_s,
+                "t_loss_streak": t_ls,
+                "ct_loss_streak": ct_ls,
+                "t_loss_bonus": 1400 + 500 * t_ls,
+                "ct_loss_bonus": 1400 + 500 * ct_ls,
+            }
+        )
+        if win_side == "T":
+            t_ls = max(0, t_ls - 1)
+            ct_ls = min(4, ct_ls + 1)
+        else:
+            ct_ls = max(0, ct_ls - 1)
+            t_ls = min(4, t_ls + 1)
+
     return {
         "schema_version": "1.0", "map_name": override_map, "source": "sandbox_simulation",
         "tickrate": 64, "sample_step": 4, "frames": frames, "sorted_ticks": sorted_ticks,
+        "kills": sandbox_kills,
         "round_snapshots": {16: 0},
-        "rounds_history": [{"round_num": 16, "start_tick": base_tick, "winner": "T", "reason": "Offline Mirage Sandbox"}],
+        "rounds_history": sandbox_history,
         "player_samples_by_id": player_samples_by_id,
     }
 
@@ -744,60 +826,62 @@ def generate_mock_mirage_match(override_map: str = "de_mirage") -> dict[str, Any
 # 4. MAP THUMBNAIL CARD & KEYBOARD SHORTCUTS REFERENCE MODAL
 # ====================================================================
 
-def _load_radar_thumbnail_pixmap(map_key: str, width: int, height: int) -> QPixmap:
-    """Create a cropped Valve radar preview thumbnail with a dark vignette overlay."""
+def _load_map_banner_pixmap(map_key: str, width: int, height: int, add_scrim: bool = True) -> QPixmap:
+    """Load local CS Fandom map banner photo (fallback to Valve radar PNG if absent)."""
     pm = QPixmap(width, height)
     pm.fill(QColor("#12151C"))
-    radar_path = _ROOT_DIR / "assets" / "maps" / f"{map_key}_radar.png"
     painter = QPainter(pm)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
-    if radar_path.is_file():
-        src = QPixmap(str(radar_path))
-        if not src.isNull():
-            # Auto-crop to the tight non-transparent playable map bounds so maps like Inferno/Nuke stay centered
-            probe = src.toImage().scaled(128, 128)
-            min_x, min_y, max_x, max_y = 128, 128, -1, -1
-            for py in range(128):
-                for px in range(128):
-                    if probe.pixelColor(px, py).alpha() > 24:
-                        if px < min_x:
-                            min_x = px
-                        if px > max_x:
-                            max_x = px
-                        if py < min_y:
-                            min_y = py
-                        if py > max_y:
-                            max_y = py
-            if max_x > min_x and max_y > min_y:
-                sx = src.width() / 128.0
-                sy = src.height() / 128.0
-                cx0 = max(0, int(min_x * sx) - 18)
-                cy0 = max(0, int(min_y * sy) - 18)
-                cx1 = min(src.width(), int((max_x + 1) * sx) + 18)
-                cy1 = min(src.height(), int((max_y + 1) * sy) + 18)
-                crop = QRect(cx0, cy0, max(64, cx1 - cx0), max(64, cy1 - cy0))
-            else:
-                crop = QRect(120, 120, 784, 784)
-            scaled = src.copy(crop).scaled(
-                width,
-                height,
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            ox = (scaled.width() - width) // 2
-            oy = (scaled.height() - height) // 2
-            painter.drawPixmap(0, 0, scaled, ox, oy, width, height)
+    banner_src: QPixmap | None = None
+    for ext in ("jpg", "jpeg", "png", "webp"):
+        cand = _ROOT_DIR / "assets" / "map_banners" / f"{map_key}.{ext}"
+        if cand.is_file():
+            loaded = QPixmap(str(cand))
+            if not loaded.isNull() and loaded.width() >= 200:
+                banner_src = loaded
+                break
 
-    # Refined dark vertical vignette for crisp text readability
-    grad = QLinearGradient(0.0, 0.0, 0.0, float(height))
-    grad.setColorAt(0.0, QColor(11, 13, 17, 50))
-    grad.setColorAt(0.55, QColor(11, 13, 17, 115))
-    grad.setColorAt(1.0, QColor(11, 13, 17, 235))
-    painter.fillRect(0, 0, width, height, QBrush(grad))
+    if banner_src is not None:
+        scaled = banner_src.scaled(
+            width,
+            height,
+            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        ox = max(0, (scaled.width() - width) // 2)
+        oy = max(0, (scaled.height() - height) // 2)
+        painter.drawPixmap(0, 0, scaled, ox, oy, width, height)
+    else:
+        radar_path = _ROOT_DIR / "assets" / "maps" / f"{map_key}_radar.png"
+        if radar_path.is_file():
+            src = QPixmap(str(radar_path))
+            if not src.isNull():
+                crop = QRect(120, 120, 784, 784)
+                scaled = src.copy(crop).scaled(
+                    width,
+                    height,
+                    Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                ox = max(0, (scaled.width() - width) // 2)
+                oy = max(0, (scaled.height() - height) // 2)
+                painter.drawPixmap(0, 0, scaled, ox, oy, width, height)
+
+    if add_scrim:
+        grad = QLinearGradient(0.0, 0.0, 0.0, float(height))
+        grad.setColorAt(0.0, QColor(11, 13, 17, 22))
+        grad.setColorAt(0.50, QColor(11, 13, 17, 78))
+        grad.setColorAt(1.0, QColor(11, 13, 17, 232))
+        painter.fillRect(0, 0, width, height, QBrush(grad))
     painter.end()
     return pm
+
+
+def _load_radar_thumbnail_pixmap(map_key: str, width: int, height: int) -> QPixmap:
+    """Backward-compatible wrapper returning local CS Fandom map banner thumbnail."""
+    return _load_map_banner_pixmap(map_key, width, height, add_scrim=True)
 
 
 class _MapThumbnailCard(QPushButton):
@@ -808,9 +892,9 @@ class _MapThumbnailCard(QPushButton):
         self.map_key = map_key
         self.display_name = display_name
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(106)
+        self.setFixedHeight(112)
         self.setMinimumWidth(145)
-        self._thumb = _load_radar_thumbnail_pixmap(map_key, 260, 120)
+        self._thumb = _load_map_banner_pixmap(map_key, 320, 180, add_scrim=False)
         self._hovered = False
         self.clicked.connect(lambda: on_click(self.map_key))
 
@@ -827,11 +911,12 @@ class _MapThumbnailCard(QPushButton):
     def paintEvent(self, _event: Any) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         rect = self.rect().adjusted(1, 1, -1, -1)
 
         from PySide6.QtGui import QPainterPath
         clip = QPainterPath()
-        clip.addRoundedRect(QRectF(rect), 7.0, 7.0)
+        clip.addRoundedRect(QRectF(rect), 8.0, 8.0)
         painter.setClipPath(clip)
 
         scaled = self._thumb.scaled(
@@ -840,21 +925,31 @@ class _MapThumbnailCard(QPushButton):
             Qt.AspectRatioMode.KeepAspectRatioByExpanding,
             Qt.TransformationMode.SmoothTransformation,
         )
-        painter.drawPixmap(rect.topLeft(), scaled)
+        ox = max(0, (scaled.width() - rect.width()) // 2)
+        oy = max(0, (scaled.height() - rect.height()) // 2)
+        painter.drawPixmap(rect.topLeft(), scaled, QRect(ox, oy, rect.width(), rect.height()))
+
+        # Sleek dark bottom gradient scrim for crisp white map title legibility
+        grad = QLinearGradient(0.0, float(rect.top()), 0.0, float(rect.bottom()))
+        grad.setColorAt(0.0, QColor(11, 13, 17, 15))
+        grad.setColorAt(0.48, QColor(11, 13, 17, 72))
+        grad.setColorAt(1.0, QColor(11, 13, 17, 232))
+        painter.fillRect(rect, QBrush(grad))
+
         if self._hovered:
-            painter.fillRect(rect, QColor(76, 139, 245, 24))
+            painter.fillRect(rect, QColor(76, 139, 245, 28))
 
         painter.setClipping(False)
         painter.setPen(QPen(QColor("#4C8BF5") if self._hovered else QColor("#242A36"), 1.2 if self._hovered else 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(QRectF(rect), 7.0, 7.0)
+        painter.drawRoundedRect(QRectF(rect), 8.0, 8.0)
 
         painter.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
         painter.setPen(QColor("#EDF0F5"))
         painter.drawText(rect.adjusted(10, 0, -10, -22), Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft, self.display_name)
 
         painter.setFont(QFont("Consolas", 8))
-        painter.setPen(QColor("#949EAE"))
+        painter.setPen(QColor("#B8C2D1"))
         painter.drawText(rect.adjusted(10, 0, -10, -8), Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft, self.map_key)
         painter.end()
 
@@ -2256,6 +2351,11 @@ class CS2StratLabWindow(QMainWindow):
         self.match_payload: dict[str, Any] = {}
         self.frames: list[dict[str, Any]] = []
         self.sorted_ticks: list[int] = []
+        self.match_kills: list[dict[str, Any]] = []
+        self._tick_rate: float = 64.0
+        self._last_econ_round: int = -1
+        self._tab_press_ts: float = 0.0
+        self._tab_opened_by_press: bool = False
         self.current_frame_idx: int = 0
         self.playback_frame_pos: float = 0.0
         self.is_playing: bool = False
@@ -2448,7 +2548,7 @@ class CS2StratLabWindow(QMainWindow):
         r_hdr.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
         r_hdr.setStyleSheet("color: #EDF0F5; background: transparent; border: none;")
         self.list_recent = QListWidget()
-        self.list_recent.setIconSize(QSize(32, 32))
+        self.list_recent.setIconSize(QSize(56, 32))
         self.list_recent.itemClicked.connect(self._on_recent_item_clicked)
         rc.addWidget(r_hdr)
         rc.addWidget(self.list_recent, stretch=1)
@@ -2584,13 +2684,18 @@ class CS2StratLabWindow(QMainWindow):
 
     def _build_right_drawer(self, parent: QWidget) -> QTabWidget:
         tabs = QTabWidget(parent)
-        tabs.setFixedWidth(335)
+        tabs.setFixedWidth(345)
         tabs.addTab(self._build_inspector_tab(), "Inspector")
         tabs.addTab(self._build_ai_coach_tab(), "AI Coach")
         tabs.addTab(self._build_mistakes_tab(), "Mistakes")
         tabs.addTab(self._build_economy_tab(), "Economy")
         tabs.addTab(self._build_system_tab(), "System")
+        tabs.currentChanged.connect(self._on_drawer_tab_changed)
         return tabs
+
+    def _on_drawer_tab_changed(self, tab_idx: int) -> None:
+        if tab_idx == 3 and self.frames:
+            self._update_economy_panel(self.map_canvas.current_frame)
 
     def _build_inspector_tab(self) -> QWidget:
         bero_drawer_cls = self.bridge.get_symbol("PinInspectorDrawer")
@@ -2668,31 +2773,116 @@ class CS2StratLabWindow(QMainWindow):
         layout.addWidget(self.list_mistakes, stretch=1)
         return container
 
+    def _build_economy_card(self, side_title: str, accent_hex: str) -> dict[str, Any]:
+        card = QFrame()
+        card.setStyleSheet(
+            f"QFrame {{ background-color: #161A23; border: 1px solid #242A36; "
+            f"border-left: 3px solid {accent_hex}; border-radius: 6px; }}"
+        )
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(10, 9, 10, 9)
+        cl.setSpacing(6)
+
+        top = QHBoxLayout()
+        lbl_side = QLabel(side_title)
+        lbl_side.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
+        lbl_side.setStyleSheet(f"color: {accent_hex}; background: transparent; border: none;")
+        lbl_call = QLabel("WAITING")
+        lbl_call.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
+        lbl_call.setStyleSheet(
+            "background-color: #222834; color: #EDF0F5; border: 1px solid #364054; border-radius: 4px; padding: 2px 6px;"
+        )
+        top.addWidget(lbl_side)
+        top.addStretch(1)
+        top.addWidget(lbl_call)
+        cl.addLayout(top)
+
+        metrics_row = QHBoxLayout()
+        lbl_bank = QLabel("Bank: $0  |  Avg: $0")
+        lbl_bank.setFont(QFont("Consolas", 8))
+        lbl_bank.setStyleSheet("color: #EDF0F5; background: transparent; border: none;")
+        lbl_risk = QLabel("RISK: LOW")
+        lbl_risk.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
+        lbl_risk.setStyleSheet("color: #3BA56B; background: transparent; border: none;")
+        metrics_row.addWidget(lbl_bank)
+        metrics_row.addStretch(1)
+        metrics_row.addWidget(lbl_risk)
+        cl.addLayout(metrics_row)
+
+        lbl_bonus = QLabel("Loss Bonus: $1,400 (Streak 0)  |  Next Min: $0")
+        lbl_bonus.setFont(QFont("Consolas", 8))
+        lbl_bonus.setStyleSheet("color: #949EAE; background: transparent; border: none;")
+        lbl_bonus.setWordWrap(True)
+        cl.addWidget(lbl_bonus)
+
+        lbl_loadout = QLabel("Recommended Loadout: --")
+        lbl_loadout.setFont(QFont("Consolas", 8))
+        lbl_loadout.setWordWrap(True)
+        lbl_loadout.setStyleSheet(
+            "background-color: #0E1118; color: #C7D0DF; border: 1px solid #242A36; border-radius: 4px; padding: 6px;"
+        )
+        cl.addWidget(lbl_loadout)
+
+        lbl_rationale = QLabel("Load a replay to evaluate AVLTree round economy.")
+        lbl_rationale.setFont(QFont("Segoe UI", 8))
+        lbl_rationale.setWordWrap(True)
+        lbl_rationale.setStyleSheet("color: #949EAE; background: transparent; border: none;")
+        cl.addWidget(lbl_rationale)
+
+        lbl_roster = QLabel("")
+        lbl_roster.setFont(QFont("Consolas", 8))
+        lbl_roster.setWordWrap(True)
+        lbl_roster.setStyleSheet(
+            "background-color: #0B0D11; color: #B8C2D1; border: 1px solid #1E2430; border-radius: 4px; padding: 6px;"
+        )
+        cl.addWidget(lbl_roster)
+
+        return {
+            "card": card,
+            "lbl_call": lbl_call,
+            "lbl_bank": lbl_bank,
+            "lbl_risk": lbl_risk,
+            "lbl_bonus": lbl_bonus,
+            "lbl_loadout": lbl_loadout,
+            "lbl_rationale": lbl_rationale,
+            "lbl_roster": lbl_roster,
+        }
+
     def _build_economy_tab(self) -> QWidget:
+        outer_scroll = QScrollArea()
+        outer_scroll.setWidgetResizable(True)
+        outer_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        outer_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
         container = QWidget()
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(10)
-        hdr = QLabel("Team Economy Advisor")
-        hdr.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
-        layout.addWidget(hdr)
 
-        self.lbl_econ_t = QLabel("T Economy: Waiting for frame...")
-        self.lbl_econ_t.setFont(QFont("Consolas", 9))
-        self.lbl_econ_t.setWordWrap(True)
-        self.lbl_econ_t.setStyleSheet(
-            "background-color: #181C25; border: 1px solid #242A36; border-left: 3px solid #D49B38; border-radius: 6px; padding: 10px;"
+        hdr_row = QHBoxLayout()
+        hdr = QLabel("Round Economy Advisor")
+        hdr.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
+        self.lbl_econ_round = QLabel("R1")
+        self.lbl_econ_round.setFont(QFont("Consolas", 9, QFont.Weight.Bold))
+        self.lbl_econ_round.setStyleSheet(
+            "background-color: #181C25; color: #949EAE; border: 1px solid #242A36; border-radius: 4px; padding: 2px 6px;"
         )
-        self.lbl_econ_ct = QLabel("CT Economy: Waiting for frame...")
-        self.lbl_econ_ct.setFont(QFont("Consolas", 9))
-        self.lbl_econ_ct.setWordWrap(True)
-        self.lbl_econ_ct.setStyleSheet(
-            "background-color: #181C25; border: 1px solid #242A36; border-left: 3px solid #5390D9; border-radius: 6px; padding: 10px;"
-        )
-        layout.addWidget(self.lbl_econ_t)
-        layout.addWidget(self.lbl_econ_ct)
+        hdr_row.addWidget(hdr)
+        hdr_row.addStretch(1)
+        hdr_row.addWidget(self.lbl_econ_round)
+        layout.addLayout(hdr_row)
+
+        self._econ_ct_card = self._build_economy_card("COUNTER-TERRORISTS", "#5390D9")
+        self._econ_t_card = self._build_economy_card("TERRORISTS", "#D49B38")
+        # Keep backward-compatible label references
+        self.lbl_econ_ct = self._econ_ct_card["lbl_rationale"]
+        self.lbl_econ_t = self._econ_t_card["lbl_rationale"]
+
+        layout.addWidget(self._econ_ct_card["card"])
+        layout.addWidget(self._econ_t_card["card"])
         layout.addStretch(1)
-        return container
+        outer_scroll.setWidget(container)
+        return outer_scroll
 
     def _build_system_tab(self) -> QWidget:
         container = QWidget()
@@ -2788,14 +2978,18 @@ class CS2StratLabWindow(QMainWindow):
         self.killfeed_widget: Any = None
         if killfeed_cls is not None:
             with contextlib.suppress(Exception):
-                self.killfeed_widget = killfeed_cls(parent=self.map_canvas, max_rows=5, auto_expire_sec=5.0)
-                self.killfeed_widget.setFixedWidth(285)
-                self.killfeed_widget.setStyleSheet(
-                    "QFrame#KillfeedWidget { background-color: rgba(18, 21, 28, 215); "
-                    "border: 1px solid #242A36; border-radius: 7px; }"
-                )
-                self.killfeed_widget.show()
+                self.killfeed_widget = killfeed_cls(parent=self.map_canvas, max_rows=5, auto_expire_sec=5.5)
                 self.map_canvas.installEventFilter(self)
+
+        # Subtle freeze-time economy summary pill (bottom-center of MapCanvas during freeze time)
+        self.lbl_freeze_econ_pill = QLabel("", self.map_canvas)
+        self.lbl_freeze_econ_pill.setFont(QFont("Consolas", 8, QFont.Weight.DemiBold))
+        self.lbl_freeze_econ_pill.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.lbl_freeze_econ_pill.setStyleSheet(
+            "background-color: rgba(15, 18, 25, 220); color: #DCE2EC; "
+            "border: 1px solid #2A3140; border-radius: 5px; padding: 4px 10px;"
+        )
+        self.lbl_freeze_econ_pill.hide()
 
         sb_modal_cls = self.bridge.get_symbol("TabScoreboardModal")
         self.scoreboard_modal: Any = None
@@ -2831,10 +3025,26 @@ class CS2StratLabWindow(QMainWindow):
             self._reposition_killfeed()
             return False
 
+        # Handle TAB key release for hold-to-view Scoreboard (without getting stuck)
+        if event.type() == QEvent.Type.KeyRelease and isinstance(event, QKeyEvent):
+            if event.key() == Qt.Key.Key_Tab and not event.isAutoRepeat():
+                if (
+                    self.scoreboard_modal is not None
+                    and self.scoreboard_modal.isVisible()
+                    and self._tab_opened_by_press
+                ):
+                    held_sec = time.monotonic() - self._tab_press_ts
+                    if held_sec >= 0.22:
+                        self.scoreboard_modal.close_modal()
+                    self._tab_opened_by_press = False
+                    return True
+            return False
+
         if event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
-            # Ignore shortcuts when a modal dialog (other than main window) is active
+            # Ignore shortcuts when another modal dialog (except TabScoreboardModal) is active
             active_win = QApplication.activeWindow()
-            if active_win is not None and active_win is not self:
+            allowed_wins = (self, self.scoreboard_modal) if self.scoreboard_modal is not None else (self,)
+            if active_win is not None and active_win not in allowed_wins:
                 return False
 
             focus_w = QApplication.focusWidget()
@@ -2912,7 +3122,8 @@ class CS2StratLabWindow(QMainWindow):
                     self.adjust_playback_speed(1)
                     return True
                 if key == Qt.Key.Key_Tab:
-                    self._toggle_scoreboard_modal()
+                    if not event.isAutoRepeat():
+                        self._handle_tab_key_press()
                     return True
                 if not ctrl and key == Qt.Key.Key_F:
                     self._toggle_split_floor()
@@ -2991,7 +3202,16 @@ class CS2StratLabWindow(QMainWindow):
 
     def _reposition_killfeed(self) -> None:
         if getattr(self, "killfeed_widget", None) is not None and hasattr(self, "map_canvas"):
-            self.killfeed_widget.move(max(12, self.map_canvas.width() - self.killfeed_widget.width() - 14), 14)
+            if hasattr(self.killfeed_widget, "reposition_top_right"):
+                self.killfeed_widget.reposition_top_right()
+            else:
+                self.killfeed_widget.move(max(12, self.map_canvas.width() - self.killfeed_widget.width() - 14), 14)
+        if getattr(self, "lbl_freeze_econ_pill", None) is not None and hasattr(self, "map_canvas"):
+            if self.lbl_freeze_econ_pill.isVisible():
+                self.lbl_freeze_econ_pill.adjustSize()
+                px = max(16, (self.map_canvas.width() - self.lbl_freeze_econ_pill.width()) // 2)
+                py = max(72, self.map_canvas.height() - 40)
+                self.lbl_freeze_econ_pill.move(px, py)
 
     # ------------------------------------------------------------------
     # Recent Matches (with Map Thumbnails) & Trie Search
@@ -3039,7 +3259,7 @@ class CS2StratLabWindow(QMainWindow):
             self.list_recent.addItem(empty)
             return
         for entry in self._recent_entries:
-            thumb_pm = _load_radar_thumbnail_pixmap(entry["map_name"], 36, 36)
+            thumb_pm = _load_map_banner_pixmap(entry["map_name"], 56, 32, add_scrim=False)
             item = QListWidgetItem(QIcon(thumb_pm), f"{entry['name']}  ({entry['map_name']})")
             item.setToolTip(entry["path"])
             item.setData(Qt.ItemDataRole.UserRole, entry)
@@ -3175,6 +3395,8 @@ class CS2StratLabWindow(QMainWindow):
         self.match_payload = {}
         self.frames = []
         self.sorted_ticks = []
+        self.match_kills = []
+        self._last_econ_round = -1
         self.current_frame_idx = 0
         self.playback_frame_pos = 0.0
         self.pinned_player = None
@@ -3192,6 +3414,8 @@ class CS2StratLabWindow(QMainWindow):
 
         if self.killfeed_widget is not None and hasattr(self.killfeed_widget, "clear"):
             self.killfeed_widget.clear()
+        if getattr(self, "lbl_freeze_econ_pill", None) is not None:
+            self.lbl_freeze_econ_pill.hide()
         if self.scoreboard_modal is not None and self.scoreboard_modal.isVisible():
             self.scoreboard_modal.hide()
 
@@ -3253,8 +3477,11 @@ class CS2StratLabWindow(QMainWindow):
         self.sorted_ticks = [int(t) for t in payload.get("sorted_ticks", [])]
         if not self.sorted_ticks:
             self.sorted_ticks = [int(f.get("tick", idx)) for idx, f in enumerate(self.frames)]
+        self.match_kills = [dict(k) for k in payload.get("kills", []) if isinstance(k, dict)]
+        self._last_econ_round = -1
 
         tickrate = float(payload.get("tickrate", 64.0))
+        self._tick_rate = max(1.0, tickrate)
         sample_step = float(payload.get("sample_step", 4.0))
         self._base_fps = max(4.0, min(32.0, tickrate / max(1.0, sample_step)))
 
@@ -3403,6 +3630,13 @@ class CS2StratLabWindow(QMainWindow):
 
         # Always apply the exact interpolated frame last so MapCanvas never snaps back to alpha=0
         self.map_canvas.set_frame(interp)
+        if self.killfeed_widget is not None and hasattr(self.killfeed_widget, "update_for_tick"):
+            self.killfeed_widget.update_for_tick(
+                int(interp.get("tick", 0)),
+                int(interp.get("round_num", 1)),
+                self.match_kills,
+                self._tick_rate,
+            )
 
     def _on_speed_combo_changed(self, _idx: int) -> None:
         val = self.combo_speed.currentData()
@@ -3437,27 +3671,147 @@ class CS2StratLabWindow(QMainWindow):
             self.slider_tick.setValue(tick)
             self._scrubber_updating = False
 
-        if self.right_drawer.isVisible() and self.right_drawer.currentIndex() == 3:
+        if self.killfeed_widget is not None and hasattr(self.killfeed_widget, "update_for_tick"):
+            self.killfeed_widget.update_for_tick(tick, round_num, self.match_kills, self._tick_rate)
+
+        if self.scoreboard_modal is not None and self.scoreboard_modal.isVisible():
+            self.scoreboard_modal.scoreboard.sync_frame(frame, self.match_payload)
+
+        round_changed = round_num != self._last_econ_round
+        if round_changed or (self.right_drawer.isVisible() and self.right_drawer.currentIndex() == 3):
+            self._last_econ_round = round_num
             self._update_economy_panel(frame)
+        elif getattr(self, "lbl_freeze_econ_pill", None) is not None:
+            if time_rem < 110.5 and self.lbl_freeze_econ_pill.isVisible():
+                self.lbl_freeze_econ_pill.hide()
+
+    def _round_loss_streaks(self, round_num: int) -> tuple[int, int]:
+        """Compute (t_loss_streak, ct_loss_streak) for round_num from match rounds_history."""
+        history = self.match_payload.get("rounds_history", []) if isinstance(self.match_payload, dict) else []
+        if not isinstance(history, list) or not history:
+            return (0, 0)
+        # First check if parsed rounds_history already recorded exact streaks for round_num
+        for rec in history:
+            if isinstance(rec, dict) and int(rec.get("round_num", -1)) == int(round_num):
+                if "t_loss_streak" in rec and "ct_loss_streak" in rec:
+                    return (int(rec["t_loss_streak"]), int(rec["ct_loss_streak"]))
+        # Otherwise derive deterministically across prior rounds
+        t_ls = ct_ls = 0
+        ordered = self.bridge.quick_sort(
+            [r for r in history if isinstance(r, dict)], key_name="round_num", reverse=False
+        )
+        for rec in ordered:
+            rn = int(rec.get("round_num", 0))
+            if rn >= round_num:
+                break
+            if rn in (1, 13):
+                t_ls = ct_ls = 0
+            winner = str(rec.get("winner", "")).upper()
+            if winner == "T":
+                t_ls = max(0, t_ls - 1)
+                ct_ls = min(4, ct_ls + 1)
+            elif winner == "CT":
+                ct_ls = max(0, ct_ls - 1)
+                t_ls = min(4, t_ls + 1)
+        if round_num in (1, 13):
+            return (0, 0)
+        return (t_ls, ct_ls)
+
+    def _render_economy_card(self, card_refs: dict[str, Any], report: dict[str, Any], side_players: list[dict[str, Any]]) -> None:
+        buy_call = str(report.get("buy_call", "FULL ECO"))
+        risk = str(report.get("reset_risk", "LOW"))
+        bank = int(report.get("team_bank", 0))
+        avg_cash = int(report.get("avg_cash", 0))
+        streak = int(report.get("loss_streak", 0))
+        bonus = int(report.get("loss_bonus", 1400))
+        next_min = int(report.get("next_round_projected_min", 0))
+
+        call_colors = {
+            "FULL BUY": ("#3BA56B", "rgba(59, 165, 107, 36)"),
+            "BONUS / ANTI-ECO": ("#4C8BF5", "rgba(76, 139, 245, 36)"),
+            "FORCE BUY": ("#D49B38", "rgba(212, 155, 56, 36)"),
+            "HALF BUY": ("#C99A49", "rgba(201, 154, 73, 30)"),
+            "FULL ECO": ("#D94B4B", "rgba(217, 75, 75, 34)"),
+        }
+        fg_c, bg_c = call_colors.get(buy_call, ("#EDF0F5", "#222834"))
+        card_refs["lbl_call"].setText(buy_call)
+        card_refs["lbl_call"].setStyleSheet(
+            f"background-color: {bg_c}; color: {fg_c}; border: 1px solid {fg_c}; border-radius: 4px; padding: 2px 6px;"
+        )
+
+        card_refs["lbl_bank"].setText(f"Bank: ${bank:,}  |  Avg: ${avg_cash:,}")
+        risk_col = "#D94B4B" if risk == "HIGH" else ("#D49B38" if risk == "MEDIUM" else "#3BA56B")
+        card_refs["lbl_risk"].setText(f"RISK: {risk}")
+        card_refs["lbl_risk"].setStyleSheet(f"color: {risk_col}; background: transparent; border: none;")
+
+        card_refs["lbl_bonus"].setText(
+            f"Loss Bonus: ${bonus:,} (Streak {streak})  |  Next Min: ${next_min:,}"
+        )
+
+        loadouts = report.get("recommended_loadout", [])
+        lo_lines: list[str] = []
+        for item in loadouts[:3]:
+            if not isinstance(item, dict):
+                continue
+            bname = str(item.get("bundle_name", "Save"))
+            cost = int(item.get("cost", 0))
+            lo_lines.append(f"- {bname} (${cost:,})")
+        card_refs["lbl_loadout"].setText(
+            "AVL Loadout:\n" + ("\n".join(lo_lines) if lo_lines else "- Default Pistol Save ($0)")
+        )
+        card_refs["lbl_rationale"].setText(str(report.get("rationale", "")))
+
+        ordered_p = self.bridge.quick_sort(side_players, key_name="money", reverse=True)
+        roster_lines: list[str] = []
+        for p in ordered_p[:5]:
+            nm = str(p.get("name", "Player"))[:13]
+            mon = int(p.get("money", 0))
+            wpn = str(p.get("active_weapon", "") or "Pistol")[:10]
+            roster_lines.append(f"{nm:<13} ${mon:>5,}  {wpn}")
+        card_refs["lbl_roster"].setText("\n".join(roster_lines))
 
     def _update_economy_panel(self, frame: dict[str, Any]) -> None:
-        if self.economy_advisor is None:
+        if self.economy_advisor is None or not isinstance(frame, dict):
             return
         players = frame.get("players", [])
         if not isinstance(players, list) or not players:
             return
-        for side, lbl in (("T", self.lbl_econ_t), ("CT", self.lbl_econ_ct)):
-            side_players = [p for p in players if isinstance(p, dict) and str(p.get("side", "")).upper() == side]
-            if not side_players:
-                continue
-            total_money = sum(int(p.get("money", 0)) for p in side_players)
-            try:
-                report = self.economy_advisor.analyze_team_economy(side_players, loss_streak=1, side=side)
-                rec = str(report.get("recommendation", report.get("buy_decision", "STANDARD")))
-                risk = str(report.get("reset_risk", report.get("risk_level", "LOW")))
-                lbl.setText(f"{side} Team Bank: ${total_money:,}\nCall: {rec}\nReset Risk: {risk}")
-            except Exception:
-                lbl.setText(f"{side} Team Bank: ${total_money:,}")
+
+        round_num = int(frame.get("round_num", 1))
+        self.lbl_econ_round.setText(f"ROUND {round_num}")
+        t_players = [p for p in players if isinstance(p, dict) and str(p.get("side", "")).upper() == "T"]
+        ct_players = [p for p in players if isinstance(p, dict) and str(p.get("side", "")).upper() == "CT"]
+
+        t_avg = sum(int(p.get("money", 0)) for p in t_players) / max(1, len(t_players))
+        ct_avg = sum(int(p.get("money", 0)) for p in ct_players) / max(1, len(ct_players))
+        t_streak, ct_streak = self._round_loss_streaks(round_num)
+
+        ct_report: dict[str, Any] = {}
+        t_report: dict[str, Any] = {}
+        if ct_players:
+            ct_report = self.economy_advisor.evaluate_round_economy(
+                ct_players, loss_streak=ct_streak, side="CT", opponent_avg_money=t_avg, round_num=round_num
+            )
+            self._render_economy_card(self._econ_ct_card, ct_report, ct_players)
+        if t_players:
+            t_report = self.economy_advisor.evaluate_round_economy(
+                t_players, loss_streak=t_streak, side="T", opponent_avg_money=ct_avg, round_num=round_num
+            )
+            self._render_economy_card(self._econ_t_card, t_report, t_players)
+
+        # Subtle freeze-time economy summary pill on MapCanvas
+        time_rem = float(frame.get("time_remaining_sec", 0.0))
+        if getattr(self, "lbl_freeze_econ_pill", None) is not None:
+            if time_rem >= 110.5 and ct_report and t_report:
+                ct_k = ct_report.get("team_bank", 0) / 1000.0
+                t_k = t_report.get("team_bank", 0) / 1000.0
+                self.lbl_freeze_econ_pill.setText(
+                    f"FREEZE BUY  |  CT: {ct_report['buy_call']} (${ct_k:.1f}k)   vs   T: {t_report['buy_call']} (${t_k:.1f}k)"
+                )
+                self.lbl_freeze_econ_pill.show()
+                self._reposition_killfeed()
+            else:
+                self.lbl_freeze_econ_pill.hide()
 
     def _on_round_changed(self, round_num: int) -> None:
         snapshots = self.match_payload.get("round_snapshots", {})
@@ -3614,9 +3968,24 @@ class CS2StratLabWindow(QMainWindow):
         if self.stack.currentIndex() == self.SCREEN_REPLAY and isinstance(frame, dict):
             self.map_canvas.set_frame(frame)
 
+    def _handle_tab_key_press(self) -> None:
+        if self.scoreboard_modal is None or self.stack.currentIndex() != self.SCREEN_REPLAY:
+            return
+        if self.scoreboard_modal.isVisible():
+            self.scoreboard_modal.close_modal()
+            self._tab_opened_by_press = False
+        else:
+            self.scoreboard_modal.open_modal(self.map_canvas.current_frame, self.match_payload)
+            self._tab_press_ts = time.monotonic()
+            self._tab_opened_by_press = True
+
     def _toggle_scoreboard_modal(self) -> None:
         if self.scoreboard_modal is not None and self.stack.currentIndex() == self.SCREEN_REPLAY:
-            self.scoreboard_modal.toggle_modal()
+            if self.scoreboard_modal.isVisible():
+                self.scoreboard_modal.close_modal()
+            else:
+                self.scoreboard_modal.open_modal(self.map_canvas.current_frame, self.match_payload)
+            self._tab_opened_by_press = False
 
     def _on_toast_message(self, level: str, message: str) -> None:
         if getattr(self, "_bero_toast_manager", None) is None:
