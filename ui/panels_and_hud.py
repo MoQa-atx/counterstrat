@@ -884,7 +884,7 @@ class TopCommandBar(QFrame):
         layout.setContentsMargins(10, 6, 10, 6)
         layout.setSpacing(6)
 
-        brand = _make_label("CS2 STRATLAB", COLOR_CYAN, 11, True)
+        brand = _make_label("COUNTERSTRAT", COLOR_CYAN, 11, True)
         brand.setContentsMargins(0, 0, 6, 0)
         layout.addWidget(brand)
 
@@ -2337,7 +2337,7 @@ class TabScoreboard(QWidget):
         left_box = QVBoxLayout()
         left_box.setSpacing(1)
         self.lbl_map_title = _make_label("MIRAGE", COLOR_TEXT, 11, True)
-        self.lbl_match_meta = _make_label("CS2 StratLab Match Replay", COLOR_MUTED, 8)
+        self.lbl_match_meta = _make_label("CounterStrat Match Replay", COLOR_MUTED, 8)
         left_box.addWidget(self.lbl_map_title)
         left_box.addWidget(self.lbl_match_meta)
         hl.addLayout(left_box, stretch=1)

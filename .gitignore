@@ -9,3 +9,7 @@ __pycache__/
 .idea/
 cache/
 exports/recent_demos.json
+build/
+dist/
+release/
+*.spec

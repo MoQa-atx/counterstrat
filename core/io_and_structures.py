@@ -177,9 +177,11 @@ BUILTIN_SEED: int = 20240516
 MAX_TOAST_CHARS: int = 240
 TOAST_DEDUPE_SEC: float = 1.5
 
-_CONFIG_DIR = _ROOT_DIR / "config"
-_CACHE_DIR = _ROOT_DIR / "cache"
-_EXPORT_DIR = _ROOT_DIR / "exports"
+from core.paths import get_user_data_dir, resource_path
+
+_CONFIG_DIR = resource_path("config")
+_CACHE_DIR = get_user_data_dir() / "cache"
+_EXPORT_DIR = get_user_data_dir() / "exports"
 _MAPS_CONFIG_PATH = _CONFIG_DIR / "maps_config.json"
 _CALLOUT_GRAPH_PATH = _CONFIG_DIR / "mir_callout_graph.json"
 
@@ -3545,7 +3547,7 @@ def _parse_demo_file(
 
     total_ord_ticks = max(1, len(ordered_ticks))
     for t_idx, tick in enumerate(ordered_ticks):
-        if t_idx > 0 and t_idx % 600 == 0:
+        if t_idx > 0 and t_idx % 400 == 0:
             _check_cancel()
             time.sleep(0.001)  # Release Python GIL briefly so main Qt GUI stays 60 FPS responsive
         if t_idx > 0 and t_idx % 2000 == 0:
@@ -4575,15 +4577,44 @@ class WorkerSignals(QObject):
     """Qt signals exposed by DemoLoadWorker for compatibility."""
 
     sig_progress = Signal(int, str)
-    sig_finished = Signal(dict)
+    sig_finished = Signal(object)
     sig_error = Signal(str)
 
 
+def _multiprocess_parse_entry(file_path: str, out_pkl_path: str, send_conn: Any) -> None:
+    """Top-level child-process entry point so demoparser2 Rust calls never hold the GUI GIL."""
+    import pickle
+    try:
+        def _on_progress(percentage: int, message: str) -> None:
+            with contextlib.suppress(Exception):
+                send_conn.send(("progress", int(percentage), str(message)))
+
+        payload, source = _ingest_file(file_path, _on_progress, is_cancelled=None)
+        _on_progress(94, "Transferring parsed match data...")
+        out_path = Path(out_pkl_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        frames = payload.get("frames", [])
+        meta = {k: v for k, v in payload.items() if k != "frames"}
+        chunk_size = 400
+        num_chunks = (len(frames) + chunk_size - 1) // chunk_size if frames else 0
+        with out_path.open("wb") as handle:
+            pickle.dump((meta, str(source), num_chunks), handle, protocol=pickle.HIGHEST_PROTOCOL)
+            for idx in range(0, len(frames), chunk_size):
+                pickle.dump(frames[idx : idx + chunk_size], handle, protocol=pickle.HIGHEST_PROTOCOL)
+        send_conn.send(("done", str(out_path), str(source)))
+    except Exception as exc:
+        with contextlib.suppress(Exception):
+            send_conn.send(("error", f"{exc.__class__.__name__}: {exc}"))
+    finally:
+        with contextlib.suppress(Exception):
+            send_conn.close()
+
+
 class DemoLoadWorker(QThread):
-    """Dedicated background QThread that parses a demo without ever blocking the GUI."""
+    """Dedicated background QThread that supervises an isolated OS parser process."""
 
     sig_progress = Signal(int, str)
-    sig_finished = Signal(dict)
+    sig_finished = Signal(object)
     sig_error = Signal(str)
 
     def __init__(
@@ -4604,6 +4635,89 @@ class DemoLoadWorker(QThread):
 
     def is_cancelled(self) -> bool:
         return self._cancelled.is_set()
+
+    def _run_isolated_dem_parse(self) -> tuple[dict[str, Any], str]:
+        """Run .dem parsing in a separate OS process so the main Qt GUI thread never loses the GIL."""
+        import multiprocessing
+        import pickle
+        import uuid
+
+        ctx = multiprocessing.get_context("spawn")
+        recv_conn, send_conn = ctx.Pipe(duplex=False)
+        tmp_pkl = _CACHE_DIR / f"_ipc_{uuid.uuid4().hex}.pkl"
+        tmp_pkl.parent.mkdir(parents=True, exist_ok=True)
+
+        proc = ctx.Process(
+            target=_multiprocess_parse_entry,
+            args=(self._file_path, str(tmp_pkl), send_conn),
+            daemon=True,
+        )
+        proc.start()
+        send_conn.close()
+
+        done_info: tuple[str, str] | None = None
+        err_msg: str | None = None
+        try:
+            while True:
+                if self._cancelled.is_set():
+                    with contextlib.suppress(Exception):
+                        proc.terminate()
+                        proc.join(timeout=1.5)
+                    raise _DemoIngestCancelled()
+
+                if recv_conn.poll(0.04):
+                    try:
+                        msg = recv_conn.recv()
+                    except EOFError:
+                        break
+                    if isinstance(msg, tuple) and msg:
+                        tag = msg[0]
+                        if tag == "progress" and len(msg) >= 3:
+                            if not self._cancelled.is_set():
+                                self.sig_progress.emit(int(msg[1]), str(msg[2]))
+                        elif tag == "done" and len(msg) >= 3:
+                            done_info = (str(msg[1]), str(msg[2]))
+                            break
+                        elif tag == "error" and len(msg) >= 2:
+                            err_msg = str(msg[1])
+                            break
+                elif not proc.is_alive():
+                    break
+
+            proc.join(timeout=2.0)
+            if self._cancelled.is_set():
+                raise _DemoIngestCancelled()
+            if err_msg is not None:
+                raise DemoIngestError(err_msg)
+            if done_info is None or not Path(done_info[0]).is_file():
+                raise DemoIngestError("Background demo parser exited before returning match data.")
+
+            with Path(done_info[0]).open("rb") as handle:
+                meta, source, num_chunks = pickle.load(handle)
+                time.sleep(0.002)
+                frames: list[dict[str, Any]] = []
+                for c_idx in range(int(num_chunks)):
+                    if self._cancelled.is_set():
+                        raise _DemoIngestCancelled()
+                    chunk = pickle.load(handle)
+                    if isinstance(chunk, list):
+                        frames.extend(chunk)
+                    if c_idx % 4 == 0:
+                        pct = 94 + int(5 * ((c_idx + 1) / max(1, int(num_chunks))))
+                        self.sig_progress.emit(min(99, pct), f"Loading frames ({len(frames)})...")
+                    time.sleep(0.002)  # Release GIL so GUI pumps at 60 FPS during deserialization
+            payload = dict(meta)
+            payload["frames"] = frames
+            return payload, str(source)
+        finally:
+            with contextlib.suppress(Exception):
+                recv_conn.close()
+            if proc.is_alive():
+                with contextlib.suppress(Exception):
+                    proc.terminate()
+            with contextlib.suppress(OSError):
+                if tmp_pkl.is_file():
+                    tmp_pkl.unlink()
 
     def run(self) -> None:
         """Execute 100% of parsing, grenade tracking, kill & stat aggregation off the GUI thread."""
@@ -4626,15 +4740,19 @@ class DemoLoadWorker(QThread):
                     self.sig_finished.emit(cached)
                     return
 
-            def on_progress(percentage: int, message: str) -> None:
-                if not self._cancelled.is_set():
-                    self.sig_progress.emit(int(percentage), str(message))
+            if self._file_path.lower().endswith(".dem"):
+                payload, source = self._run_isolated_dem_parse()
+            else:
+                def on_progress(percentage: int, message: str) -> None:
+                    if not self._cancelled.is_set():
+                        self.sig_progress.emit(int(percentage), str(message))
 
-            payload, source = _ingest_file(
-                self._file_path,
-                on_progress,
-                is_cancelled=self.is_cancelled,
-            )
+                payload, source = _ingest_file(
+                    self._file_path,
+                    on_progress,
+                    is_cancelled=self.is_cancelled,
+                )
+
             if self._cancelled.is_set():
                 return
             if service is not None and cache_key and self._file_path.lower().endswith(".dem"):
@@ -4661,7 +4779,7 @@ class DemoIngestService(QObject):
     """Owns background QThread demo ingestion, fast fingerprinting, and LRU cache."""
 
     sig_progress = Signal(int, str)
-    sig_loaded = Signal(dict)
+    sig_loaded = Signal(object)
     sig_failed = Signal(str)
 
     def __init__(
@@ -4938,7 +5056,7 @@ class DemoIngestService(QObject):
             return
         self.sig_progress.emit(int(percentage), str(message))
 
-    @Slot(dict)
+    @Slot(object)
     def _on_worker_finished(self, payload: dict) -> None:
         """Handle worker success: drop the reference and broadcast unless cancelled."""
         sender = self.sender()

@@ -1,4 +1,4 @@
-"""CS2 StratLab - 60 FPS 2D Replay Analyzer, Macro AI Coach & Interactive Tactic Board.
+"""CounterStrat - CS2 Tactical 2D Replay Analyzer, Macro AI Coach & Interactive Tactic Board.
 
 Implements a refined 3-screen desktop application shell (QStackedWidget):
 - Screen 0 (Main Menu): Visual map thumbnail grid from official Valve radars,
@@ -104,6 +104,7 @@ if str(_ROOT_DIR) not in sys.path:
 
 from core.event_bus import EventBus
 from core.graph_engine import MapGraph
+from core.paths import get_bundle_root, get_user_data_dir, resource_path
 from engines.ai_coach_and_scanner import MacroAICoachEngine, SmartMistakeScanner
 from ui.fonts import load_app_fonts, make_mono_font, make_ui_font
 from ui.icons import make_toggle_icon, make_vector_icon
@@ -111,7 +112,8 @@ from ui.map_canvas import MapCanvas
 from ui.render_layers import create_default_layer_stack
 
 
-_RECENT_DEMOS_PATH = _ROOT_DIR / "exports" / "recent_demos.json"
+_ROOT_DIR = get_bundle_root()
+_RECENT_DEMOS_PATH = get_user_data_dir() / "recent_matches.json"
 
 _COMPETITIVE_MAPS: tuple[tuple[str, str], ...] = (
     ("de_mirage", "Mirage"),
@@ -968,7 +970,7 @@ class _ShortcutsReferenceDialog(QDialog):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Keyboard Shortcuts")
+        self.setWindowTitle("CounterStrat - Keyboard Shortcuts")
         self.setFixedSize(640, 520)
         self.setStyleSheet(
             "QDialog { background-color: #12151C; color: #EDF0F5; border: 1px solid #242A36; }"
@@ -1241,7 +1243,7 @@ class InteractiveTacticBoardWidget(QWidget):
         self.undo_stack: Any = stack_cls(max_size=100) if stack_cls else None
         self.redo_stack: Any = stack_cls(max_size=100) if stack_cls else None
         engine_cls = bridge.get_symbol("TacticBoardEngine") or bridge.get_symbol("PhasedTacticEngine")
-        self.engine: Any = engine_cls(map_name="de_mirage", tactic_name="StratLab Tactic", parent=self) if engine_cls else None
+        self.engine: Any = engine_cls(map_name="de_mirage", tactic_name="CounterStrat Tactic", parent=self) if engine_cls else None
 
         self._build_ui()
         self.load_map("de_mirage")
@@ -2259,8 +2261,8 @@ class InteractiveTacticBoardWidget(QWidget):
 # 6. MAIN APPLICATION WINDOW (REFINED PRO ESPORTS SHELL)
 # ====================================================================
 
-class CS2StratLabWindow(QMainWindow):
-    """Principal 3-screen CS2 StratLab desktop shell integrating LEAD, BERO, and ZOULLES."""
+class CounterStratWindow(QMainWindow):
+    """Principal 3-screen CounterStrat desktop shell integrating LEAD, BERO, and ZOULLES."""
 
     SCREEN_MAIN_MENU: int = 0
     SCREEN_REPLAY: int = 1
@@ -2430,7 +2432,7 @@ class CS2StratLabWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self._ui_font_family, self._mono_font_family = load_app_fonts(QApplication.instance())
-        self.setWindowTitle("CS2 StratLab")
+        self.setWindowTitle("CounterStrat - CS2 Tactical 2D Replay & Strategy Suite")
         self.resize(1500, 920)
         self.setStyleSheet(self._PRO_QSS)
 
@@ -2530,7 +2532,7 @@ class CS2StratLabWindow(QMainWindow):
         hdr = QHBoxLayout()
         title_box = QVBoxLayout()
         title_box.setSpacing(3)
-        title = QLabel("CS2 STRATLAB")
+        title = QLabel("COUNTERSTRAT")
         title.setFont(QFont("Inter", 20, QFont.Weight.Bold))
         title.setStyleSheet("color: #EDF0F5; letter-spacing: 1px;")
         subtitle = QLabel("Tactical 2D Replay & Strategy Workspace")
@@ -4281,15 +4283,20 @@ class CS2StratLabWindow(QMainWindow):
 # 7. APPLICATION ENTRY POINT
 # ====================================================================
 
+CS2StratLabWindow = CounterStratWindow
+
+
 def main() -> int:
-    """Launch the CS2 StratLab desktop application on Screen 0 (Main Menu)."""
+    """Launch the CounterStrat desktop application on Screen 0 (Main Menu)."""
     app = QApplication(sys.argv)
     ui_fam, mono_fam = load_app_fonts(app)
-    window = CS2StratLabWindow()
-    print(f"CS2 STRATLAB LAUNCHED ON MAIN MENU (Fonts: {ui_fam} / {mono_fam})")
+    window = CounterStratWindow()
+    print(f"COUNTERSTRAT LAUNCHED ON MAIN MENU (Fonts: {ui_fam} / {mono_fam})")
     window.show()
     return app.exec()
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
     raise SystemExit(main())

@@ -510,46 +510,99 @@ def _safe_key(item: dict[str, Any], key_name: str) -> float:
 def quick_sort(
     items: list[dict[str, Any]], key_name: str, descending: bool = True
 ) -> list[dict[str, Any]]:
-    """Return a new list ordered by key_name using 3-way median-of-three Quick Sort."""
+    """Return a new list ordered by key_name using iterative 3-way median-of-three Quick Sort."""
     n = len(items)
     if n <= 1:
         return list(items)
 
-    first_key = _safe_key(items[0], key_name)
-    mid_key = _safe_key(items[n // 2], key_name)
-    last_key = _safe_key(items[n - 1], key_name)
+    # Precompute keys once in O(N) and sort parallel arrays using an explicit stack
+    result = list(items)
+    keys = [_safe_key(item, key_name) for item in result]
+    stack: list[tuple[int, int]] = [(0, n - 1)]
 
-    if (first_key <= mid_key <= last_key) or (last_key <= mid_key <= first_key):
-        pivot_key = mid_key
-    elif (mid_key <= first_key <= last_key) or (last_key <= first_key <= mid_key):
-        pivot_key = first_key
-    else:
-        pivot_key = last_key
+    while stack:
+        lo, hi = stack.pop()
+        if lo >= hi:
+            continue
 
-    less: list[dict[str, Any]] = []
-    equal: list[dict[str, Any]] = []
-    greater: list[dict[str, Any]] = []
+        # Small subarray insertion sort for low constant-factor overhead
+        if hi - lo <= 16:
+            for i in range(lo + 1, hi + 1):
+                cur_item = result[i]
+                cur_key = keys[i]
+                j = i - 1
+                if descending:
+                    while j >= lo and keys[j] < cur_key:
+                        result[j + 1] = result[j]
+                        keys[j + 1] = keys[j]
+                        j -= 1
+                else:
+                    while j >= lo and keys[j] > cur_key:
+                        result[j + 1] = result[j]
+                        keys[j + 1] = keys[j]
+                        j -= 1
+                result[j + 1] = cur_item
+                keys[j + 1] = cur_key
+            continue
 
-    for item in items:
-        item_key = _safe_key(item, key_name)
-        if item_key < pivot_key:
-            less.append(item)
-        elif item_key > pivot_key:
-            greater.append(item)
+        # Median-of-three pivot selection prevents O(N^2) on sorted demo ticks
+        mid = (lo + hi) // 2
+        a, b, c = keys[lo], keys[mid], keys[hi]
+        if (a <= b <= c) or (c <= b <= a):
+            pivot_key = b
+        elif (b <= a <= c) or (c <= a <= b):
+            pivot_key = a
         else:
-            equal.append(item)
+            pivot_key = c
 
-    if descending:
-        return (
-            quick_sort(greater, key_name, descending)
-            + equal
-            + quick_sort(less, key_name, descending)
-        )
-    return (
-        quick_sort(less, key_name, descending)
-        + equal
-        + quick_sort(greater, key_name, descending)
-    )
+        # 3-way Dutch National Flag partition
+        lt = lo
+        gt = hi
+        i = lo
+        if descending:
+            while i <= gt:
+                ki = keys[i]
+                if ki > pivot_key:
+                    result[lt], result[i] = result[i], result[lt]
+                    keys[lt], keys[i] = keys[i], keys[lt]
+                    lt += 1
+                    i += 1
+                elif ki < pivot_key:
+                    result[i], result[gt] = result[gt], result[i]
+                    keys[i], keys[gt] = keys[gt], keys[i]
+                    gt -= 1
+                else:
+                    i += 1
+        else:
+            while i <= gt:
+                ki = keys[i]
+                if ki < pivot_key:
+                    result[lt], result[i] = result[i], result[lt]
+                    keys[lt], keys[i] = keys[i], keys[lt]
+                    lt += 1
+                    i += 1
+                elif ki > pivot_key:
+                    result[i], result[gt] = result[gt], result[i]
+                    keys[i], keys[gt] = keys[gt], keys[i]
+                    gt -= 1
+                else:
+                    i += 1
+
+        # Push larger partition first to keep explicit stack depth O(log N)
+        left_size = (lt - 1) - lo
+        right_size = hi - (gt + 1)
+        if left_size > right_size:
+            if lt - 1 > lo:
+                stack.append((lo, lt - 1))
+            if hi > gt + 1:
+                stack.append((gt + 1, hi))
+        else:
+            if hi > gt + 1:
+                stack.append((gt + 1, hi))
+            if lt - 1 > lo:
+                stack.append((lo, lt - 1))
+
+    return result
 
 
 def _merge(

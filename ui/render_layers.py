@@ -155,9 +155,11 @@ class MapRadarLayer(BaseRenderLayer):
         if not rel_path or not isinstance(rel_path, str):
             return None
 
+        from core.paths import resource_path
+
         project_root = context.get("project_root", "")
-        candidate = Path(rel_path)
-        if not candidate.is_absolute() and project_root:
+        candidate = resource_path(rel_path)
+        if not candidate.is_file() and project_root:
             candidate = Path(project_root) / rel_path
         cache_key = str(candidate)
 
@@ -1665,7 +1667,9 @@ class CalloutOverlayLayer(BaseRenderLayer):
             return
         self._loaded = True
         import json
-        cfg_path = Path(__file__).resolve().parent.parent / "config" / "map_callouts.json"
+        from core.paths import resource_path
+
+        cfg_path = resource_path("config/map_callouts.json")
         if not cfg_path.is_file():
             return
         try:

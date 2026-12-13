@@ -262,8 +262,10 @@ class MapGraph:
 
     def load_for_map(self, map_name: str, config_dir: str | Path | None = None) -> bool:
         """Load MapGraph for any competitive CS2 map (Mirage full graph or map_callouts.json)."""
+        from core.paths import resource_path
+
         key = str(map_name or "de_mirage").strip().lower()
-        cfg_dir = Path(config_dir) if config_dir is not None else (Path(__file__).resolve().parent.parent / "config")
+        cfg_dir = Path(config_dir) if config_dir is not None else resource_path("config")
 
         if key == "de_mirage":
             mir_path = cfg_dir / "mir_callout_graph.json"

@@ -22,7 +22,7 @@ class EventBus(QObject):
     _lock: ClassVar[threading.RLock] = threading.RLock()
 
     # Shared inter-module signals (immutable contract across LEAD, BERO, ZOULLES)
-    sig_demo_loaded = Signal(dict)                # MatchPayloadDict
+    sig_demo_loaded = Signal(object)              # MatchPayloadDict (object avoids QVariantMap deep-copy stall)
     sig_tick_changed = Signal(dict)               # TickFrameDict
     sig_round_changed = Signal(int)               # round_num (1-24)
     sig_player_pinned = Signal(dict)              # player_dict

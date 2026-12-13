@@ -324,8 +324,11 @@ class MapCanvas(QWidget):
         }
 
     def _load_maps_config(self) -> dict[str, dict[str, Any]]:
-        """Load config/maps_config.json relative to project root with safe fallback."""
-        config_path = self._project_root / "config" / "maps_config.json"
+        """Load config/maps_config.json via frozen-safe resource_path with safe fallback."""
+        from core.paths import get_bundle_root, resource_path
+
+        self._project_root = get_bundle_root()
+        config_path = resource_path("config/maps_config.json")
         if not config_path.is_file():
             return dict(_DEFAULT_MAPS_CONFIG)
         try:

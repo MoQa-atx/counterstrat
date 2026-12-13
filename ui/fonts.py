@@ -55,8 +55,9 @@ def load_app_fonts(app: QApplication | None = None) -> tuple[str, str]:
             app.setFont(make_ui_font(10))
         return (_UI_FONT_FAMILY, _MONO_FONT_FAMILY)
 
-    root_dir = Path(__file__).resolve().parent.parent
-    fonts_dir = root_dir / "assets" / "fonts"
+    from core.paths import resource_path
+
+    fonts_dir = resource_path("assets/fonts")
 
     loaded_ui: str | None = None
     loaded_mono: str | None = None
