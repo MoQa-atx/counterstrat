@@ -41,6 +41,7 @@ if __package__ is None or __package__ == "":
         sys.path.insert(0, str(_ROOT_DIR))
 
 from core.event_bus import EventBus
+from ui.fonts import make_mono_font, make_ui_font
 from ui.map_canvas import BaseRenderLayer, CameraState, MapCanvas
 
 
@@ -277,7 +278,7 @@ class MapRadarLayer(BaseRenderLayer):
 
         # Tactical callout labels
         font_size = max(7, min(12, int(round(9.5 * camera.effective_scale()))))
-        label_font = QFont("Consolas", font_size, QFont.Weight.Bold)
+        label_font = make_mono_font(font_size, QFont.Weight.Bold)
         painter.setFont(label_font)
         metrics = QFontMetrics(label_font)
         for text, rx, ry in labels:
@@ -521,7 +522,7 @@ class UtilityLayer(BaseRenderLayer):
                     accent = QColor("#FFF59D") if u_type == "flash" else QColor("#FF1744")
                     tag = "FLS" if u_type == "flash" else "HE"
                     if state == "airborne":
-                        self._draw_airborne_grenade(painter, center, accent, tag, eff)
+                        self._draw_airborne_grenade(painter, center, accent, tag, eff, u_type)
                     else:
                         shock_r = max(14.0, (95.0 / safe_scale) * eff)
                         grad = QRadialGradient(center, shock_r)
@@ -565,7 +566,7 @@ class UtilityLayer(BaseRenderLayer):
 
                 px, py = camera.world_to_radar(float(proj.get("x", 0.0)), float(proj.get("y", 0.0)))
                 sx, sy = camera.radar_to_screen(px, py)
-                self._draw_airborne_grenade(painter, QPointF(sx, sy), color, short_tag, eff)
+                self._draw_airborne_grenade(painter, QPointF(sx, sy), color, short_tag, eff, g_type)
 
         # 3. Planted / Dropped C4 marker & live defuse progress ring
         bomb_state = str(frame.get("bomb_state", "carried")).lower()
@@ -620,24 +621,27 @@ class UtilityLayer(BaseRenderLayer):
         color: QColor,
         tag: str,
         eff_scale: float,
+        g_type: str = "smoke",
     ) -> None:
-        """Draw a crisp moving airborne projectile dot with dark outline and short tag."""
-        r = max(4.0, 5.2 * eff_scale)
-        painter.setPen(QPen(QColor("#0D1117"), 2.2))
-        painter.setBrush(color)
-        painter.drawEllipse(center, r, r)
+        """Draw a crisp recognizable mid-air grenade icon badge (never a plain dot)."""
+        badge_sz = max(18, min(24, int(round(20.0 * max(0.85, min(1.25, eff_scale))))))
+        try:
+            from ui.icons import make_grenade_badge_pixmap
+            pm = make_grenade_badge_pixmap(g_type, size=badge_sz)
+            half = badge_sz * 0.5
+            painter.drawPixmap(QPointF(center.x() - half, center.y() - half), pm)
+            return
+        except Exception:
+            pass
 
-        # Compact tag pill beside projectile
-        font = QFont("Consolas", 7, QFont.Weight.Bold)
+        r = max(6.0, 7.0 * eff_scale)
+        painter.setPen(QPen(color, 1.5))
+        painter.setBrush(QColor(15, 18, 25, 232))
+        painter.drawEllipse(center, r, r)
+        font = make_mono_font(6, QFont.Weight.Bold)
         painter.setFont(font)
-        metrics = QFontMetrics(font)
-        tw = float(metrics.horizontalAdvance(tag))
-        pill = QRectF(center.x() + r + 3.0, center.y() - 7.0, tw + 6.0, 14.0)
-        painter.setPen(QPen(color, 1.0))
-        painter.setBrush(QColor(13, 17, 23, 220))
-        painter.drawRoundedRect(pill, 3.0, 3.0)
         painter.setPen(color)
-        painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, tag)
+        painter.drawText(QRectF(center.x() - r, center.y() - r, r * 2.0, r * 2.0), Qt.AlignmentFlag.AlignCenter, tag)
 
     @staticmethod
     def _draw_timer_pill(
@@ -647,7 +651,7 @@ class UtilityLayer(BaseRenderLayer):
         accent: QColor,
     ) -> None:
         """Draw a compact centered monospace countdown badge."""
-        font = QFont("Consolas", 8, QFont.Weight.Bold)
+        font = make_mono_font(8, QFont.Weight.Bold)
         painter.setFont(font)
         metrics = QFontMetrics(font)
         tw = float(metrics.horizontalAdvance(text))
@@ -773,7 +777,27 @@ class PlayerLayer(BaseRenderLayer):
         pinned_id = context.get("pinned_player_id")
         selected_id = context.get("tactic_selected_id")
         eff = camera.effective_scale()
-        radius = max(6.5, 10.5 * eff)
+        radius = max(7.5, 11.0 * eff)
+
+        # Resolve stable CS2 spectator numbers (CT 1..5, T 6..10) when not embedded on frame
+        ct_auto = 1
+        t_auto = 6
+        fallback_slots: dict[str, int] = {}
+        for pl in players:
+            if not isinstance(pl, dict):
+                continue
+            key_id = str(pl.get("steam_id") or pl.get("id") or pl.get("name") or "")
+            if not key_id or key_id in fallback_slots:
+                continue
+            ex_slot = int(pl.get("slot_num", 0) or 0)
+            if ex_slot > 0:
+                fallback_slots[key_id] = ex_slot
+            elif str(pl.get("side", "T")).upper() == "CT":
+                fallback_slots[key_id] = ct_auto
+                ct_auto += 1
+            else:
+                fallback_slots[key_id] = t_auto
+                t_auto += 1
 
         # Pass 1: Dead players underneath alive tokens
         for player in players:
@@ -781,11 +805,13 @@ class PlayerLayer(BaseRenderLayer):
                 continue
             self._draw_dead_player(painter, player, camera, radius)
 
-        # Pass 2: Alive players
+        # Pass 2: Alive players with CS2 spectator numbers 1-10
         for player in players:
             if not isinstance(player, dict) or not player.get("is_alive", True):
                 continue
-            self._draw_alive_player(painter, player, camera, radius, pinned_id, selected_id)
+            key_id = str(player.get("steam_id") or player.get("id") or player.get("name") or "")
+            slot_num = int(player.get("slot_num", 0) or fallback_slots.get(key_id, 0))
+            self._draw_alive_player(painter, player, camera, radius, pinned_id, selected_id, slot_num=slot_num)
 
     def _is_inactive_floor(self, player: dict[str, Any], camera: CameraState) -> tuple[bool, bool]:
         """Return (is_inactive_floor, is_player_above_active_floor)."""
@@ -842,6 +868,7 @@ class PlayerLayer(BaseRenderLayer):
         radius: float,
         pinned_id: str | None,
         selected_id: str | None = None,
+        slot_num: int = 0,
     ) -> None:
         """Draw FOV cone, player token, HP/flash arcs, badges, and compact label."""
         px, py = camera.world_to_radar(float(player.get("x", 0.0)), float(player.get("y", 0.0)))
@@ -907,15 +934,21 @@ class PlayerLayer(BaseRenderLayer):
         painter.setBrush(team_col)
         painter.drawPolygon(QPolygonF([tip, left, right]))
 
-        # 4. Player Token Core & Border
-        painter.setBrush(QColor("#0D1117"))
-        painter.setPen(QPen(team_col, 2.0))
+        # 4. CS2 Spectator Numbered Token Core & Border
+        painter.setBrush(team_col)
+        painter.setPen(QPen(QColor("#0B0D11"), 1.8))
         painter.drawEllipse(center, radius, radius)
 
-        # Inner subtle team dot
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(team_col.red(), team_col.green(), team_col.blue(), 190))
-        painter.drawEllipse(center, radius * 0.36, radius * 0.36)
+        if slot_num > 0:
+            num_pt = max(7, int(round(radius * 0.85)))
+            num_font = QFont("JetBrains Mono", num_pt, QFont.Weight.Bold)
+            painter.setFont(num_font)
+            painter.setPen(QColor("#0B0D11"))
+            painter.drawText(
+                QRectF(sx - radius, sy - radius, radius * 2.0, radius * 2.0),
+                Qt.AlignmentFlag.AlignCenter,
+                str(slot_num),
+            )
 
         # 5. Outer HP Arc
         hp_r = radius + 2.6
@@ -987,7 +1020,7 @@ class PlayerLayer(BaseRenderLayer):
         if weapon.lower().startswith("weapon_"):
             weapon = weapon[7:]
         label_text = f"{name} [{weapon}]" if weapon and camera.zoom >= 1.1 else f"{name} {hp}"
-        font = QFont("Consolas", 8, QFont.Weight.Bold)
+        font = make_mono_font(8, QFont.Weight.Bold)
         painter.setFont(font)
         metrics = QFontMetrics(font)
         tw = float(metrics.horizontalAdvance(label_text))
@@ -1075,7 +1108,7 @@ class LaserCombatLayer(BaseRenderLayer):
                 dmg = int(evt.get("dmg", 0))
                 if dmg > 0:
                     dmg_text = f"-{dmg}"
-                    font = QFont("Consolas", 8, QFont.Weight.Bold)
+                    font = make_mono_font(8, QFont.Weight.Bold)
                     painter.setFont(font)
                     metrics = QFontMetrics(font)
                     tw = float(metrics.horizontalAdvance(dmg_text))
@@ -1166,7 +1199,7 @@ class AICoachLayer(BaseRenderLayer):
             painter.drawLine(QPointF(tx, ty - 5.0), QPointF(tx, ty + 5.0))
 
             label = str(target.get("label", u_type))
-            font = QFont("Consolas", 8, QFont.Weight.Bold)
+            font = make_mono_font(8, QFont.Weight.Bold)
             painter.setFont(font)
             metrics = QFontMetrics(font)
             tw = float(metrics.horizontalAdvance(label))
@@ -1235,7 +1268,7 @@ class AICoachLayer(BaseRenderLayer):
             painter.setPen(QPen(col, 1.6))
             painter.setBrush(QColor("#0D1117"))
             painter.drawEllipse(p_start, 9.5, 9.5)
-            step_font = QFont("Consolas", 8, QFont.Weight.Bold)
+            step_font = make_mono_font(8, QFont.Weight.Bold)
             painter.setFont(step_font)
             painter.setPen(col)
             painter.drawText(QRectF(sx1 - 9.5, sy1 - 9.5, 19.0, 19.0), Qt.AlignmentFlag.AlignCenter, step_num)
@@ -1244,7 +1277,7 @@ class AICoachLayer(BaseRenderLayer):
             label = str(arrow.get("label", ""))
             if label:
                 mid = path.pointAtPercent(0.5)
-                lbl_font = QFont("Consolas", 8, QFont.Weight.DemiBold)
+                lbl_font = make_mono_font(8, QFont.Weight.DemiBold)
                 painter.setFont(lbl_font)
                 metrics = QFontMetrics(lbl_font)
                 tw = float(metrics.horizontalAdvance(label))
@@ -1312,7 +1345,7 @@ class DebugGraphLayer(BaseRenderLayer):
                 highlighted_edges.add((v, u))
 
         # 1. Draw edges and weight labels
-        weight_font = QFont("Consolas", 7, QFont.Weight.DemiBold)
+        weight_font = make_mono_font(7, QFont.Weight.DemiBold)
         painter.setFont(weight_font)
         for edge in edges:
             if not isinstance(edge, dict):
@@ -1346,7 +1379,7 @@ class DebugGraphLayer(BaseRenderLayer):
             painter.drawText(w_rect, Qt.AlignmentFlag.AlignCenter, w_text)
 
         # 2. Draw callout node circles and labels
-        node_font = QFont("Consolas", 7, QFont.Weight.Bold)
+        node_font = make_mono_font(7, QFont.Weight.Bold)
         painter.setFont(node_font)
         metrics = QFontMetrics(node_font)
         for nid, (sx, sy) in node_screen_pos.items():
@@ -1469,7 +1502,7 @@ class TacticOverlayLayer(BaseRenderLayer):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(l_pt, r_px + 5.0, r_px + 5.0)
 
-        font = QFont("Consolas", 8, QFont.Weight.Bold)
+        font = make_mono_font(8, QFont.Weight.Bold)
         painter.setFont(font)
         metrics = QFontMetrics(font)
         tw = float(metrics.horizontalAdvance(short_tag))
@@ -1512,7 +1545,7 @@ class TacticOverlayLayer(BaseRenderLayer):
         painter.setBrush(_COLOR_ALERT)
         painter.drawEllipse(center, 1.8, 1.8)
 
-        font = QFont("Consolas", 8, QFont.Weight.Bold)
+        font = make_mono_font(8, QFont.Weight.Bold)
         painter.setFont(font)
         lbl_rect = QRectF(sx - 14.0, sy + r + 3.0, 28.0, 15.0)
         painter.setPen(QPen(_COLOR_ALERT, 1.0))
@@ -1597,7 +1630,7 @@ class TacticOverlayLayer(BaseRenderLayer):
         rx, ry = camera.world_to_radar(float(obj.get("x", 0.0)), float(obj.get("y", 0.0)))
         sx, sy = camera.radar_to_screen(rx, ry)
 
-        font = QFont("Segoe UI", 9, QFont.Weight.DemiBold)
+        font = make_ui_font(9, QFont.Weight.DemiBold)
         painter.setFont(font)
         metrics = QFontMetrics(font)
         tw = float(metrics.horizontalAdvance(text))
@@ -1615,11 +1648,100 @@ class TacticOverlayLayer(BaseRenderLayer):
 # FACTORY HELPER
 # ====================================================================
 
+# ====================================================================
+# LAYER 2B: CalloutOverlayLayer (z_order = 2, default OFF, toggle 'M')
+# ====================================================================
+
+class CalloutOverlayLayer(BaseRenderLayer):
+    """All-maps tactical callout labels overlay respecting multi-level floors."""
+
+    def __init__(self) -> None:
+        super().__init__(name="CalloutOverlayLayer", z_order=2, enabled=False)
+        self._callouts_by_map: dict[str, list[dict[str, Any]]] = {}
+        self._loaded: bool = False
+
+    def _ensure_loaded(self) -> None:
+        if self._loaded:
+            return
+        self._loaded = True
+        import json
+        cfg_path = Path(__file__).resolve().parent.parent / "config" / "map_callouts.json"
+        if not cfg_path.is_file():
+            return
+        try:
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for m_key, m_val in raw.items():
+                    if isinstance(m_val, dict) and isinstance(m_val.get("callouts"), list):
+                        self._callouts_by_map[str(m_key).lower()] = list(m_val["callouts"])
+        except Exception:
+            pass
+
+    def render(
+        self,
+        painter: QPainter,
+        frame: dict[str, Any],
+        camera: CameraState,
+        context: dict[str, Any],
+    ) -> None:
+        """Render clean semi-transparent map callouts for the active map and floor."""
+        self._ensure_loaded()
+        map_key = str(getattr(camera, "map_name", "de_mirage")).lower()
+        entries = self._callouts_by_map.get(map_key, [])
+        if not entries:
+            return
+
+        active_floor = str(getattr(camera, "active_floor", "UPPER")).lower()
+        has_split = bool(getattr(camera, "has_z_split", False))
+
+        lbl_font = QFont("Inter", 7, QFont.Weight.DemiBold)
+        site_font = QFont("JetBrains Mono", 8, QFont.Weight.Bold)
+
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            fl = str(entry.get("floor", "all")).lower()
+            if has_split and fl != "all" and fl != active_floor:
+                continue
+
+            name = str(entry.get("name", "")).upper()
+            if not name:
+                continue
+            role = str(entry.get("role", "choke")).lower()
+            px, py = camera.world_to_radar(float(entry.get("x", 0.0)), float(entry.get("y", 0.0)))
+            sx, sy = camera.radar_to_screen(px, py)
+
+            is_site = role == "site"
+            font = site_font if is_site else lbl_font
+            painter.setFont(font)
+            fm = QFontMetrics(font)
+            tw = float(fm.horizontalAdvance(name))
+            th = float(fm.height())
+            pill_w = tw + (10.0 if is_site else 8.0)
+            pill_h = th + (4.0 if is_site else 2.0)
+            rect = QRectF(sx - pill_w * 0.5, sy - pill_h * 0.5, pill_w, pill_h)
+
+            if is_site:
+                accent = QColor("#D49B38") if name.startswith("A") else QColor("#5390D9")
+                painter.setBrush(QColor(11, 13, 18, 195))
+                painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 175), 1.1))
+                painter.drawRoundedRect(rect, 4.0, 4.0)
+                painter.setPen(accent)
+            else:
+                painter.setBrush(QColor(11, 13, 18, 145))
+                painter.setPen(QPen(QColor(42, 49, 64, 140), 0.8))
+                painter.drawRoundedRect(rect, 3.0, 3.0)
+                painter.setPen(QColor(203, 213, 225, 210))
+
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, name)
+
+
 def create_default_layer_stack() -> list[BaseRenderLayer]:
     """Instantiate and return all decoupled render layers in ascending z_order."""
     return [
         MapRadarLayer(),
         HeatmapOverlayLayer(),
+        CalloutOverlayLayer(),
         UtilityLayer(),
         SoundRadiusLayer(),
         PlayerLayer(),

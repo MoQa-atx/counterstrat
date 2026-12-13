@@ -105,6 +105,7 @@ if str(_ROOT_DIR) not in sys.path:
 from core.event_bus import EventBus
 from core.graph_engine import MapGraph
 from engines.ai_coach_and_scanner import MacroAICoachEngine, SmartMistakeScanner
+from ui.fonts import load_app_fonts, make_mono_font, make_ui_font
 from ui.icons import make_toggle_icon, make_vector_icon
 from ui.map_canvas import MapCanvas
 from ui.render_layers import create_default_layer_stack
@@ -627,8 +628,15 @@ def generate_mock_mirage_match(override_map: str = "de_mirage") -> dict[str, Any
 
         players_frame: list[dict[str, Any]] = []
         pos_lookup: dict[str, tuple[float, float]] = {}
+        ct_sn, t_sn = 1, 6
         for p_def in roster_defs:
             sid = p_def["steam_id"]
+            if p_def["side"] == "CT":
+                slot_n = ct_sn
+                ct_sn += 1
+            else:
+                slot_n = t_sn
+                t_sn += 1
             die_f = p_def["die_frame"]
             is_alive = die_f is None or f_idx < die_f
             x, y, yaw = _lerp_waypoints(p_def["waypoints"], f_idx)
@@ -636,7 +644,7 @@ def generate_mock_mirage_match(override_map: str = "de_mirage") -> dict[str, Any
             node_id = graph.resolve_world_to_node(x, y) if graph.nodes else "MID"
             players_frame.append(
                 {
-                    "steam_id": sid, "name": p_def["name"], "side": p_def["side"],
+                    "steam_id": sid, "slot_num": slot_n, "name": p_def["name"], "side": p_def["side"],
                     "x": round(x, 1), "y": round(y, 1), "z": -160.0, "yaw": round(yaw, 1),
                     "velocity": 195.0 if is_alive else 0.0,
                     "hp": 0 if not is_alive else 100, "armor": 96 if is_alive else 0,
@@ -892,6 +900,7 @@ class _MapThumbnailCard(QPushButton):
         self.map_key = map_key
         self.display_name = display_name
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(f"Launch Tactic Board on {display_name} ({map_key})")
         self.setFixedHeight(112)
         self.setMinimumWidth(145)
         self._thumb = _load_map_banner_pixmap(map_key, 320, 180, add_scrim=False)
@@ -944,11 +953,11 @@ class _MapThumbnailCard(QPushButton):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(QRectF(rect), 8.0, 8.0)
 
-        painter.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
+        painter.setFont(make_ui_font(10, QFont.Weight.DemiBold))
         painter.setPen(QColor("#EDF0F5"))
         painter.drawText(rect.adjusted(10, 0, -10, -22), Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft, self.display_name)
 
-        painter.setFont(QFont("Consolas", 8))
+        painter.setFont(make_mono_font(8))
         painter.setPen(QColor("#B8C2D1"))
         painter.drawText(rect.adjusted(10, 0, -10, -8), Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft, self.map_key)
         painter.end()
@@ -970,7 +979,7 @@ class _ShortcutsReferenceDialog(QDialog):
         layout.setSpacing(12)
 
         hdr = QLabel("Keyboard Shortcuts Reference")
-        hdr.setFont(QFont("Segoe UI", 13, QFont.Weight.DemiBold))
+        hdr.setFont(make_ui_font(13, QFont.Weight.DemiBold))
         layout.addWidget(hdr)
 
         grid = QGridLayout()
@@ -997,7 +1006,8 @@ class _ShortcutsReferenceDialog(QDialog):
                     ("Left / Right", "Step 1 Frame"),
                     ("Shift + Left/Right", "Jump 5 Seconds"),
                     ("[ / ]", "Decrease / Increase Speed"),
-                    ("Tab", "Scoreboard Overlay"),
+                    ("Tab", "Scoreboard Overlay (Hold / Tap)"),
+                    ("M", "Toggle Map Callouts"),
                     ("F", "Switch Floor (Nuke / Vertigo)"),
                     ("A / G / H / S", "AI Coach / Graph / Heatmap / Sound"),
                 ],
@@ -1034,16 +1044,16 @@ class _ShortcutsReferenceDialog(QDialog):
             cl.setContentsMargins(12, 10, 12, 10)
             cl.setSpacing(5)
             st = QLabel(sec_title)
-            st.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
+            st.setFont(make_ui_font(10, QFont.Weight.DemiBold))
             st.setStyleSheet("color: #4C8BF5;")
             cl.addWidget(st)
             for key_txt, desc_txt in rows:
                 rl = QHBoxLayout()
                 kl = QLabel(key_txt)
-                kl.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
+                kl.setFont(make_mono_font(8, QFont.Weight.Bold))
                 kl.setStyleSheet("color: #EDF0F5;")
                 dl = QLabel(desc_txt)
-                dl.setFont(QFont("Segoe UI", 8))
+                dl.setFont(make_ui_font(8))
                 dl.setStyleSheet("color: #949EAE;")
                 rl.addWidget(kl)
                 rl.addStretch(1)
@@ -1055,11 +1065,78 @@ class _ShortcutsReferenceDialog(QDialog):
         layout.addLayout(grid, stretch=1)
         close_btn = QPushButton("Close")
         close_btn.setFixedWidth(90)
+        close_btn.setToolTip("Close Shortcuts Reference (Esc)")
         close_btn.clicked.connect(self.accept)
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
         btn_row.addWidget(close_btn)
         layout.addLayout(btn_row)
+
+
+class _DemoLoadingOverlay(QFrame):
+    """Non-blocking translucent loading overlay with progress bar and Cancel button."""
+
+    def __init__(self, parent: QWidget, on_cancel: Callable[[], None]) -> None:
+        super().__init__(parent)
+        self.setObjectName("DemoLoadingOverlay")
+        self.setStyleSheet(
+            "QFrame#DemoLoadingOverlay { background-color: rgba(11, 13, 17, 200); border: none; }"
+        )
+        outer = QVBoxLayout(self)
+        outer.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        card = QFrame(self)
+        card.setFixedWidth(440)
+        card.setStyleSheet(
+            "QFrame { background-color: #12151C; border: 1px solid #2A3140; border-radius: 10px; }"
+        )
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(22, 18, 22, 18)
+        cl.setSpacing(10)
+
+        self.lbl_title = QLabel("Loading Match Replay")
+        self.lbl_title.setFont(QFont("Inter", 12, QFont.Weight.DemiBold))
+        self.lbl_title.setStyleSheet("color: #EDF0F5; background: transparent; border: none;")
+
+        self.lbl_stage = QLabel("Starting background parser...")
+        self.lbl_stage.setFont(QFont("JetBrains Mono", 9))
+        self.lbl_stage.setStyleSheet("color: #949EAE; background: transparent; border: none;")
+
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 100)
+        self.bar.setFixedHeight(18)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.setToolTip("Cancel Demo Loading and Return to Menu")
+        self.btn_cancel.clicked.connect(on_cancel)
+        btn_row.addWidget(self.btn_cancel)
+
+        cl.addWidget(self.lbl_title)
+        cl.addWidget(self.lbl_stage)
+        cl.addWidget(self.bar)
+        cl.addLayout(btn_row)
+        outer.addWidget(card)
+        self.hide()
+
+    def start_display(self, filename: str) -> None:
+        self.lbl_title.setText(f"Loading {filename}")
+        self.lbl_stage.setText("10% Reading map header...")
+        self.bar.setValue(6)
+        self.sync_geometry()
+        self.show()
+        self.raise_()
+
+    def set_progress(self, pct: int, text: str) -> None:
+        val = max(0, min(100, int(pct)))
+        self.bar.setValue(val)
+        self.lbl_stage.setText(f"{val}% {text}")
+
+    def sync_geometry(self) -> None:
+        parent = self.parentWidget()
+        if parent is not None:
+            self.setGeometry(parent.rect())
 
 
 class _FloatingToastBanner(QFrame):
@@ -1073,9 +1150,9 @@ class _FloatingToastBanner(QFrame):
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(8)
         self._level_lbl = QLabel("INFO")
-        self._level_lbl.setFont(QFont("Consolas", 9, QFont.Weight.Bold))
+        self._level_lbl.setFont(make_mono_font(9, QFont.Weight.Bold))
         self._msg_lbl = QLabel("")
-        self._msg_lbl.setFont(QFont("Segoe UI", 9))
+        self._msg_lbl.setFont(make_ui_font(9))
         layout.addWidget(self._level_lbl)
         layout.addWidget(self._msg_lbl)
         self._hide_timer = QTimer(self)
@@ -1255,6 +1332,15 @@ class InteractiveTacticBoardWidget(QWidget):
         self.btn_dashed.clicked.connect(self._on_dashed_toggled)
         tb.addWidget(self.btn_dashed)
 
+        self.btn_tb_callouts = QToolButton()
+        self.btn_tb_callouts.setCheckable(True)
+        self.btn_tb_callouts.setFixedSize(32, 30)
+        self.btn_tb_callouts.setIcon(make_toggle_icon("callouts", size=17))
+        self.btn_tb_callouts.setIconSize(QSize(17, 17))
+        self.btn_tb_callouts.setToolTip("Toggle Map Callouts (M)")
+        self.btn_tb_callouts.clicked.connect(self.toggle_callouts_overlay)
+        tb.addWidget(self.btn_tb_callouts)
+
         tb.addWidget(self._make_vsep())
 
         self.btn_undo = self._make_icon_btn("undo", "Undo (Ctrl+Z)", self.undo_action)
@@ -1274,6 +1360,7 @@ class InteractiveTacticBoardWidget(QWidget):
         # Compact Phase Controls right in top bar
         self.combo_phase = QComboBox()
         self.combo_phase.setMinimumWidth(135)
+        self.combo_phase.setToolTip("Select Active Tactic Phase")
         self.combo_phase.currentIndexChanged.connect(self._on_phase_combo_changed)
         self.btn_add_phase = self._make_icon_btn("plus", "Add Tactic Phase", self.add_phase)
         self.btn_play_tactic = QPushButton("Play")
@@ -1381,6 +1468,14 @@ class InteractiveTacticBoardWidget(QWidget):
 
     def _on_dashed_toggled(self, checked: bool | None = None) -> None:
         self.dashed_lines = self.btn_dashed.isChecked() if checked is None else bool(checked)
+
+    def toggle_callouts_overlay(self) -> None:
+        layer = self.canvas.get_layer("CalloutOverlayLayer")
+        enabled = not bool(layer.enabled) if layer is not None else False
+        self.canvas.set_layer_enabled("CalloutOverlayLayer", enabled)
+        if hasattr(self, "btn_tb_callouts"):
+            self.btn_tb_callouts.setChecked(enabled)
+        self.canvas.update()
 
     def set_active_tool(self, tool_key: str) -> None:
         if tool_key not in self.tool_buttons:
@@ -2175,8 +2270,17 @@ class CS2StratLabWindow(QMainWindow):
     QMainWindow, QWidget {
         background-color: #0B0D11;
         color: #EDF0F5;
-        font-family: "Inter", "Segoe UI", sans-serif;
+        font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", sans-serif;
         font-size: 12px;
+    }
+    QToolTip {
+        background-color: #181C25;
+        color: #EDF0F5;
+        border: 1px solid #30384A;
+        padding: 5px 8px;
+        border-radius: 5px;
+        font-family: "Inter", "Segoe UI", sans-serif;
+        font-size: 11px;
     }
     QFrame#TopBar, QFrame#TimelineBar {
         background-color: #12151C;
@@ -2325,6 +2429,7 @@ class CS2StratLabWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
+        self._ui_font_family, self._mono_font_family = load_app_fonts(QApplication.instance())
         self.setWindowTitle("CS2 StratLab")
         self.resize(1500, 920)
         self.setStyleSheet(self._PRO_QSS)
@@ -2336,6 +2441,7 @@ class CS2StratLabWindow(QMainWindow):
 
         self.ai_coach: MacroAICoachEngine = MacroAICoachEngine(map_graph=self.map_graph)
         self.mistake_scanner: SmartMistakeScanner = SmartMistakeScanner()
+        self._mistakes_scanned_for_match: bool = False
 
         ingest_cls = self.bridge.get_symbol("DemoIngestService")
         self.ingest_service: Any = ingest_cls(parent=self) if ingest_cls is not None else None
@@ -2368,6 +2474,7 @@ class CS2StratLabWindow(QMainWindow):
 
         self.global_sound_enabled: bool = False
         self.heatmap_enabled: bool = False
+        self.callouts_enabled: bool = False
         self.debug_graph_enabled: bool = False
         self.pinned_player: dict[str, Any] | None = None
         self.detected_mistakes: list[dict[str, Any]] = []
@@ -2398,6 +2505,7 @@ class CS2StratLabWindow(QMainWindow):
         self._playback_timer.timeout.connect(self._on_playback_tick)
 
         self._toast_banner = _FloatingToastBanner(self)
+        self._loading_overlay = _DemoLoadingOverlay(self, on_cancel=self._cancel_demo_loading)
         self._connect_signals()
         self._mount_teammate_overlays()
         self._load_recent_demos_history()
@@ -2435,12 +2543,13 @@ class CS2StratLabWindow(QMainWindow):
         status = self.bridge.module_status()
         live_cnt = sum(1 for v in status.values() if v)
         status_pill = QLabel(f"Engine {live_cnt}/{len(status)} Live")
-        status_pill.setFont(QFont("Consolas", 9))
+        status_pill.setFont(make_mono_font(9))
         status_pill.setStyleSheet(
             "background-color: #181C25; color: #949EAE; border: 1px solid #242A36; border-radius: 6px; padding: 5px 10px;"
         )
         btn_keys = QPushButton("Shortcuts (F1)")
         btn_keys.setIcon(make_vector_icon("keyboard", size=15))
+        btn_keys.setToolTip("Open Keyboard Shortcuts Reference (F1)")
         btn_keys.setObjectName("SubtleBtn")
         btn_keys.clicked.connect(self.show_shortcuts_dialog)
         hdr.addWidget(status_pill)
@@ -2454,11 +2563,12 @@ class CS2StratLabWindow(QMainWindow):
         lb.setContentsMargins(16, 10, 16, 10)
         lb.setSpacing(12)
         self.lbl_loading_status = QLabel("Idle")
-        self.lbl_loading_status.setFont(QFont("Consolas", 10))
+        self.lbl_loading_status.setFont(make_mono_font(10))
         self.lbl_loading_status.setStyleSheet("color: #EDF0F5; border: none; background: transparent;")
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
         self.btn_cancel_ingest = QPushButton("Cancel")
+        self.btn_cancel_ingest.setToolTip("Cancel Active Demo Load")
         self.btn_cancel_ingest.clicked.connect(self._cancel_demo_loading)
         lb.addWidget(self.lbl_loading_status)
         lb.addWidget(self.progress_bar, stretch=1)
@@ -2476,7 +2586,7 @@ class CS2StratLabWindow(QMainWindow):
         c1.setContentsMargins(20, 18, 20, 18)
         c1.setSpacing(8)
         h1 = QLabel("Open .DEM Replay")
-        h1.setFont(QFont("Segoe UI", 13, QFont.Weight.DemiBold))
+        h1.setFont(make_ui_font(13, QFont.Weight.DemiBold))
         h1.setStyleSheet("color: #EDF0F5; background: transparent; border: none;")
         p1 = QLabel("Parse FACEIT, Premier, or HLTV .dem replays with 60 FPS interpolation, real players, flying grenades, and Macro AI coaching.")
         p1.setWordWrap(True)
@@ -2484,9 +2594,11 @@ class CS2StratLabWindow(QMainWindow):
         r1_btns = QHBoxLayout()
         self.btn_menu_open_dem = QPushButton("Open .DEM File (Ctrl+O)")
         self.btn_menu_open_dem.setIcon(make_vector_icon("folder", size=16))
+        self.btn_menu_open_dem.setToolTip("Open a CS2 .dem Match Replay File (Ctrl+O)")
         self.btn_menu_open_dem.setObjectName("PrimaryBtn")
         self.btn_menu_open_dem.clicked.connect(self._on_open_demo_clicked)
         self.btn_menu_sandbox = QPushButton("Mirage Demo Sandbox")
+        self.btn_menu_sandbox.setToolTip("Launch Built-In Offline Mirage Simulation Replay")
         self.btn_menu_sandbox.setObjectName("SubtleBtn")
         self.btn_menu_sandbox.clicked.connect(self._load_mirage_simulation)
         r1_btns.addWidget(self.btn_menu_open_dem)
@@ -2502,7 +2614,7 @@ class CS2StratLabWindow(QMainWindow):
         c2.setContentsMargins(20, 18, 20, 18)
         c2.setSpacing(8)
         h2 = QLabel("Tactic Board")
-        h2.setFont(QFont("Segoe UI", 13, QFont.Weight.DemiBold))
+        h2.setFont(make_ui_font(13, QFont.Weight.DemiBold))
         h2.setStyleSheet("color: #EDF0F5; background: transparent; border: none;")
         p2 = QLabel("Interactive strategy editor with freehand drawing, arrows, utility trajectories, C4 placement, spawnable players, Undo/Redo, and ShareCodes.")
         p2.setWordWrap(True)
@@ -2510,6 +2622,7 @@ class CS2StratLabWindow(QMainWindow):
         r2_btns = QHBoxLayout()
         self.btn_menu_tactic = QPushButton("Launch Tactic Board")
         self.btn_menu_tactic.setIcon(make_vector_icon("send_board", size=16))
+        self.btn_menu_tactic.setToolTip("Open Interactive Tactic Board on Mirage")
         self.btn_menu_tactic.clicked.connect(lambda: self.open_tactic_board("de_mirage"))
         r2_btns.addWidget(self.btn_menu_tactic)
         r2_btns.addStretch(1)
@@ -2523,7 +2636,7 @@ class CS2StratLabWindow(QMainWindow):
 
         # Visual Map Grid (Real Valve Radar Thumbnails)
         map_lbl = QLabel("Quick Launch Tactic Board by Map")
-        map_lbl.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
+        map_lbl.setFont(make_ui_font(11, QFont.Weight.DemiBold))
         map_lbl.setStyleSheet("color: #949EAE;")
         outer.addWidget(map_lbl)
 
@@ -2544,13 +2657,25 @@ class CS2StratLabWindow(QMainWindow):
         rc = QVBoxLayout(recent_card)
         rc.setContentsMargins(16, 14, 16, 14)
         rc.setSpacing(8)
+        r_top = QHBoxLayout()
         r_hdr = QLabel("Recent Matches")
-        r_hdr.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
+        r_hdr.setFont(QFont("Inter", 11, QFont.Weight.DemiBold))
         r_hdr.setStyleSheet("color: #EDF0F5; background: transparent; border: none;")
+        self.btn_clear_recent = QPushButton("Clear All")
+        self.btn_clear_recent.setToolTip("Remove All Entries from Recent Matches")
+        self.btn_clear_recent.setStyleSheet(
+            "QPushButton { background: transparent; border: none; color: #949EAE; font-size: 11px; padding: 2px 6px; }"
+            "QPushButton:hover { color: #D94B4B; }"
+        )
+        self.btn_clear_recent.clicked.connect(self.clear_recent_demos)
+        self.btn_clear_recent.hide()
+        r_top.addWidget(r_hdr)
+        r_top.addStretch(1)
+        r_top.addWidget(self.btn_clear_recent)
         self.list_recent = QListWidget()
         self.list_recent.setIconSize(QSize(56, 32))
         self.list_recent.itemClicked.connect(self._on_recent_item_clicked)
-        rc.addWidget(r_hdr)
+        rc.addLayout(r_top)
         rc.addWidget(self.list_recent, stretch=1)
 
         search_card = QFrame(screen)
@@ -2559,7 +2684,7 @@ class CS2StratLabWindow(QMainWindow):
         sc.setContentsMargins(16, 14, 16, 14)
         sc.setSpacing(8)
         s_hdr = QLabel("Quick Search")
-        s_hdr.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
+        s_hdr.setFont(make_ui_font(11, QFont.Weight.DemiBold))
         s_hdr.setStyleSheet("color: #EDF0F5; background: transparent; border: none;")
         self.input_quick_search = QLineEdit()
         self.input_quick_search.setPlaceholderText("Search maps or recent demos...")
@@ -2595,8 +2720,8 @@ class CS2StratLabWindow(QMainWindow):
 
         self.btn_close_demo = QPushButton("Menu")
         self.btn_close_demo.setIcon(make_vector_icon("home", size=16))
-        self.btn_close_demo.setToolTip("Close Demo & Return to Main Menu (Ctrl+W)")
-        self.btn_close_demo.clicked.connect(self.close_current_demo)
+        self.btn_close_demo.setToolTip("Return to Main Menu (Ctrl+W)")
+        self.btn_close_demo.clicked.connect(lambda _c=False: self.return_to_main_menu())
         tl.addWidget(self.btn_close_demo)
 
         self.btn_open_demo = QPushButton("Open")
@@ -2607,27 +2732,28 @@ class CS2StratLabWindow(QMainWindow):
 
         tl.addWidget(InteractiveTacticBoardWidget._make_vsep())
 
-        self.btn_ai_coach = self._make_replay_tool_btn("ai", "AI Coach (A)", False, lambda: self.bus.sig_ai_analysis_requested.emit())
-        self.btn_scan_mistakes = self._make_replay_tool_btn("warning", "Mistake Scanner", False, self._run_mistake_scan)
-        self.btn_sound_radius = self._make_replay_tool_btn("sound", "Global Sound Radius (S)", True, self._toggle_global_sound_radius)
-        self.btn_heatmap = self._make_replay_tool_btn("heatmap", "Personal Heatmap (H)", True, self._toggle_heatmap_quick)
-        self.btn_graph_xray = self._make_replay_tool_btn("graph", "Tactical Graph Overlay (G)", True, self._toggle_debug_graph)
-        self.btn_scoreboard = self._make_replay_tool_btn("scoreboard", "Scoreboard (Tab)", False, self._toggle_scoreboard_modal)
+        self.btn_ai_coach = self._make_replay_tool_btn("ai", "Toggle AI Tactical Coach (A)", False, lambda: self.bus.sig_ai_analysis_requested.emit())
+        self.btn_scan_mistakes = self._make_replay_tool_btn("warning", "Run Smart Mistake Scanner", False, lambda: self._run_mistake_scan(silent=False))
+        self.btn_sound_radius = self._make_replay_tool_btn("sound", "Toggle Global Sound Radius 1100u (S)", True, self._toggle_global_sound_radius)
+        self.btn_heatmap = self._make_replay_tool_btn("heatmap", "Toggle Personal Heatmap (H)", True, self._toggle_heatmap_quick)
+        self.btn_callouts = self._make_replay_tool_btn("callouts", "Toggle Map Callouts (M)", True, self._toggle_callouts_overlay)
+        self.btn_graph_xray = self._make_replay_tool_btn("graph", "Toggle Tactical Graph X-Ray (G)", True, self._toggle_debug_graph)
+        self.btn_scoreboard = self._make_replay_tool_btn("scoreboard", "Toggle Scoreboard Overlay (Tab)", False, self._toggle_scoreboard_modal)
         self.btn_freeze_tactic = QPushButton("Send to Board")
         self.btn_freeze_tactic.setIcon(make_vector_icon("send_board", size=15))
-        self.btn_freeze_tactic.setToolTip("Send Current Tick (Players, Utilities & C4) to Tactic Board")
+        self.btn_freeze_tactic.setToolTip("Send Current Frame to Tactic Board")
         self.btn_freeze_tactic.clicked.connect(self._send_current_tick_to_tactic_board)
 
         for w in (
             self.btn_ai_coach, self.btn_scan_mistakes, self.btn_sound_radius,
-            self.btn_heatmap, self.btn_graph_xray, self.btn_scoreboard, self.btn_freeze_tactic,
+            self.btn_heatmap, self.btn_callouts, self.btn_graph_xray, self.btn_scoreboard, self.btn_freeze_tactic,
         ):
             tl.addWidget(w)
 
         tl.addStretch(1)
 
         self.lbl_replay_source = QLabel("")
-        self.lbl_replay_source.setFont(QFont("Consolas", 9))
+        self.lbl_replay_source.setFont(make_mono_font(9))
         self.lbl_replay_source.setStyleSheet("color: #949EAE; background: transparent; border: none; padding: 0 8px;")
         tl.addWidget(self.lbl_replay_source)
 
@@ -2694,7 +2820,9 @@ class CS2StratLabWindow(QMainWindow):
         return tabs
 
     def _on_drawer_tab_changed(self, tab_idx: int) -> None:
-        if tab_idx == 3 and self.frames:
+        if tab_idx == 2 and self.frames and not self._mistakes_scanned_for_match:
+            self._run_mistake_scan(silent=True)
+        elif tab_idx == 3 and self.frames:
             self._update_economy_panel(self.map_canvas.current_frame)
 
     def _build_inspector_tab(self) -> QWidget:
@@ -2723,10 +2851,13 @@ class CS2StratLabWindow(QMainWindow):
         ctrl = QHBoxLayout()
         self.combo_ai_side = QComboBox()
         self.combo_ai_side.addItems(["AUTO", "T", "CT"])
+        self.combo_ai_side.setToolTip("Select Team Side for Macro AI Coaching")
         self.btn_analyze_now = QPushButton("Analyze Tick")
+        self.btn_analyze_now.setToolTip("Run Reactive Macro AI Coach on Current Tick (A)")
         self.btn_analyze_now.setObjectName("PrimaryBtn")
         self.btn_analyze_now.clicked.connect(lambda: self.bus.sig_ai_analysis_requested.emit())
         self.btn_clear_ai = QPushButton("Clear")
+        self.btn_clear_ai.setToolTip("Clear AI Coach Overlay from Radar")
         self.btn_clear_ai.clicked.connect(self._clear_ai_overlay)
         ctrl.addWidget(self.combo_ai_side)
         ctrl.addWidget(self.btn_analyze_now, stretch=1)
@@ -2734,12 +2865,12 @@ class CS2StratLabWindow(QMainWindow):
         layout.addLayout(ctrl)
 
         self.lbl_ai_call = QLabel("Ready for Macro Analysis")
-        self.lbl_ai_call.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
+        self.lbl_ai_call.setFont(make_ui_font(11, QFont.Weight.DemiBold))
         self.lbl_ai_call.setWordWrap(True)
         layout.addWidget(self.lbl_ai_call)
 
         self.lbl_ai_clusters = QLabel("Formation: --")
-        self.lbl_ai_clusters.setFont(QFont("Consolas", 9))
+        self.lbl_ai_clusters.setFont(make_mono_font(9))
         self.lbl_ai_clusters.setStyleSheet("color: #949EAE;")
         layout.addWidget(self.lbl_ai_clusters)
 
@@ -2751,6 +2882,8 @@ class CS2StratLabWindow(QMainWindow):
         layout.addWidget(self.lbl_ai_rationale)
 
         self.list_ai_steps = QListWidget()
+        self.list_ai_steps.setWordWrap(True)
+        self.list_ai_steps.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         layout.addWidget(self.list_ai_steps, stretch=1)
         return container
 
@@ -2761,14 +2894,17 @@ class CS2StratLabWindow(QMainWindow):
         layout.setSpacing(8)
         top = QHBoxLayout()
         self.lbl_mistakes_count = QLabel("Incidents: 0")
-        self.lbl_mistakes_count.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
-        btn_rescan = QPushButton("Rescan")
-        btn_rescan.clicked.connect(self._run_mistake_scan)
+        self.lbl_mistakes_count.setFont(make_mono_font(10, QFont.Weight.Bold))
+        self.btn_rescan_mistakes = QPushButton("Rescan")
+        self.btn_rescan_mistakes.setToolTip("Scan Loaded Match Frames for 6 Tactical Mistake Rules")
+        self.btn_rescan_mistakes.clicked.connect(lambda: self._run_mistake_scan(silent=False))
         top.addWidget(self.lbl_mistakes_count, stretch=1)
-        top.addWidget(btn_rescan)
+        top.addWidget(self.btn_rescan_mistakes)
         layout.addLayout(top)
 
         self.list_mistakes = QListWidget()
+        self.list_mistakes.setWordWrap(True)
+        self.list_mistakes.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list_mistakes.itemClicked.connect(self._on_mistake_item_clicked)
         layout.addWidget(self.list_mistakes, stretch=1)
         return container
@@ -2785,10 +2921,10 @@ class CS2StratLabWindow(QMainWindow):
 
         top = QHBoxLayout()
         lbl_side = QLabel(side_title)
-        lbl_side.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
+        lbl_side.setFont(make_ui_font(10, QFont.Weight.DemiBold))
         lbl_side.setStyleSheet(f"color: {accent_hex}; background: transparent; border: none;")
         lbl_call = QLabel("WAITING")
-        lbl_call.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
+        lbl_call.setFont(make_mono_font(8, QFont.Weight.Bold))
         lbl_call.setStyleSheet(
             "background-color: #222834; color: #EDF0F5; border: 1px solid #364054; border-radius: 4px; padding: 2px 6px;"
         )
@@ -2799,10 +2935,10 @@ class CS2StratLabWindow(QMainWindow):
 
         metrics_row = QHBoxLayout()
         lbl_bank = QLabel("Bank: $0  |  Avg: $0")
-        lbl_bank.setFont(QFont("Consolas", 8))
+        lbl_bank.setFont(make_mono_font(8))
         lbl_bank.setStyleSheet("color: #EDF0F5; background: transparent; border: none;")
         lbl_risk = QLabel("RISK: LOW")
-        lbl_risk.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
+        lbl_risk.setFont(make_mono_font(8, QFont.Weight.Bold))
         lbl_risk.setStyleSheet("color: #3BA56B; background: transparent; border: none;")
         metrics_row.addWidget(lbl_bank)
         metrics_row.addStretch(1)
@@ -2810,13 +2946,13 @@ class CS2StratLabWindow(QMainWindow):
         cl.addLayout(metrics_row)
 
         lbl_bonus = QLabel("Loss Bonus: $1,400 (Streak 0)  |  Next Min: $0")
-        lbl_bonus.setFont(QFont("Consolas", 8))
+        lbl_bonus.setFont(make_mono_font(8))
         lbl_bonus.setStyleSheet("color: #949EAE; background: transparent; border: none;")
         lbl_bonus.setWordWrap(True)
         cl.addWidget(lbl_bonus)
 
         lbl_loadout = QLabel("Recommended Loadout: --")
-        lbl_loadout.setFont(QFont("Consolas", 8))
+        lbl_loadout.setFont(make_mono_font(8))
         lbl_loadout.setWordWrap(True)
         lbl_loadout.setStyleSheet(
             "background-color: #0E1118; color: #C7D0DF; border: 1px solid #242A36; border-radius: 4px; padding: 6px;"
@@ -2824,13 +2960,13 @@ class CS2StratLabWindow(QMainWindow):
         cl.addWidget(lbl_loadout)
 
         lbl_rationale = QLabel("Load a replay to evaluate AVLTree round economy.")
-        lbl_rationale.setFont(QFont("Segoe UI", 8))
+        lbl_rationale.setFont(make_ui_font(8))
         lbl_rationale.setWordWrap(True)
         lbl_rationale.setStyleSheet("color: #949EAE; background: transparent; border: none;")
         cl.addWidget(lbl_rationale)
 
         lbl_roster = QLabel("")
-        lbl_roster.setFont(QFont("Consolas", 8))
+        lbl_roster.setFont(make_mono_font(8))
         lbl_roster.setWordWrap(True)
         lbl_roster.setStyleSheet(
             "background-color: #0B0D11; color: #B8C2D1; border: 1px solid #1E2430; border-radius: 4px; padding: 6px;"
@@ -2861,9 +2997,9 @@ class CS2StratLabWindow(QMainWindow):
 
         hdr_row = QHBoxLayout()
         hdr = QLabel("Round Economy Advisor")
-        hdr.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
+        hdr.setFont(make_ui_font(11, QFont.Weight.DemiBold))
         self.lbl_econ_round = QLabel("R1")
-        self.lbl_econ_round.setFont(QFont("Consolas", 9, QFont.Weight.Bold))
+        self.lbl_econ_round.setFont(make_mono_font(9, QFont.Weight.Bold))
         self.lbl_econ_round.setStyleSheet(
             "background-color: #181C25; color: #949EAE; border: 1px solid #242A36; border-radius: 4px; padding: 2px 6px;"
         )
@@ -2890,7 +3026,7 @@ class CS2StratLabWindow(QMainWindow):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(6)
         hdr = QLabel("Module Bridge Status")
-        hdr.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
+        hdr.setFont(make_ui_font(11, QFont.Weight.DemiBold))
         layout.addWidget(hdr)
 
         for mod_name, is_live in self.bridge.module_status().items():
@@ -2899,11 +3035,11 @@ class CS2StratLabWindow(QMainWindow):
             rl = QHBoxLayout(row)
             rl.setContentsMargins(10, 7, 10, 7)
             ln = QLabel(mod_name)
-            ln.setFont(QFont("Consolas", 8))
+            ln.setFont(make_mono_font(8))
             ln.setWordWrap(True)
             ln.setStyleSheet("border: none; background: transparent;")
             ls = QLabel("LIVE" if is_live else "FALLBACK")
-            ls.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
+            ls.setFont(make_mono_font(8, QFont.Weight.Bold))
             ls.setStyleSheet(
                 "color: #3BA56B; border: none; background: transparent;"
                 if is_live else "color: #D49B38; border: none; background: transparent;"
@@ -2943,11 +3079,12 @@ class CS2StratLabWindow(QMainWindow):
         self.slider_tick = QSlider(Qt.Orientation.Horizontal)
         self.slider_tick.setMinimum(0)
         self.slider_tick.setMaximum(0)
+        self.slider_tick.setToolTip("Scrub Match Timeline (Left / Right to Step)")
         self.slider_tick.valueChanged.connect(self._on_scrubber_changed)
         row1.addWidget(self.slider_tick, stretch=1)
 
         self.lbl_tick_readout = QLabel("TICK 0 | 00:00 | R1")
-        self.lbl_tick_readout.setFont(QFont("Consolas", 9, QFont.Weight.DemiBold))
+        self.lbl_tick_readout.setFont(make_mono_font(9, QFont.Weight.DemiBold))
         self.lbl_tick_readout.setStyleSheet("color: #949EAE; border: none; background: transparent;")
         row1.addWidget(self.lbl_tick_readout)
         outer.addLayout(row1)
@@ -2983,7 +3120,7 @@ class CS2StratLabWindow(QMainWindow):
 
         # Subtle freeze-time economy summary pill (bottom-center of MapCanvas during freeze time)
         self.lbl_freeze_econ_pill = QLabel("", self.map_canvas)
-        self.lbl_freeze_econ_pill.setFont(QFont("Consolas", 8, QFont.Weight.DemiBold))
+        self.lbl_freeze_econ_pill.setFont(make_mono_font(8, QFont.Weight.DemiBold))
         self.lbl_freeze_econ_pill.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.lbl_freeze_econ_pill.setStyleSheet(
             "background-color: rgba(15, 18, 25, 220); color: #DCE2EC; "
@@ -3059,9 +3196,7 @@ class CS2StratLabWindow(QMainWindow):
                 self._on_open_demo_clicked()
                 return True
             if ctrl and key == Qt.Key.Key_W:
-                if self.stack.currentIndex() == self.SCREEN_REPLAY:
-                    self.close_current_demo()
-                elif self.stack.currentIndex() == self.SCREEN_TACTIC_BOARD:
+                if self.stack.currentIndex() in (self.SCREEN_REPLAY, self.SCREEN_TACTIC_BOARD):
                     self.return_to_main_menu()
                 return True
             if key == Qt.Key.Key_F11:
@@ -3102,6 +3237,12 @@ class CS2StratLabWindow(QMainWindow):
                     return True
                 if not ctrl and key in (Qt.Key.Key_0, Qt.Key.Key_R):
                     active_canvas.reset_view()
+                    return True
+                if not ctrl and key == Qt.Key.Key_M:
+                    if screen_idx == self.SCREEN_REPLAY:
+                        self._toggle_callouts_overlay()
+                    else:
+                        self.tactic_screen.toggle_callouts_overlay()
                     return True
 
             # Screen 1: Replay Mode Shortcuts
@@ -3198,6 +3339,8 @@ class CS2StratLabWindow(QMainWindow):
         super().resizeEvent(event)
         if hasattr(self, "_toast_banner"):
             self._toast_banner._reposition()
+        if hasattr(self, "_loading_overlay") and self._loading_overlay.isVisible():
+            self._loading_overlay.sync_geometry()
         self._reposition_killfeed()
 
     def _reposition_killfeed(self) -> None:
@@ -3234,6 +3377,11 @@ class CS2StratLabWindow(QMainWindow):
                             )
         self._refresh_recent_list_ui()
 
+    def _persist_recent_entries(self) -> None:
+        with contextlib.suppress(Exception):
+            _RECENT_DEMOS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            _RECENT_DEMOS_PATH.write_text(json.dumps(self._recent_entries, indent=2), encoding="utf-8")
+
     def _record_recent_demo(self, demo_path: str, map_name: str) -> None:
         if not demo_path:
             return
@@ -3245,25 +3393,97 @@ class CS2StratLabWindow(QMainWindow):
         if self.recent_cache is not None:
             with contextlib.suppress(Exception):
                 self.recent_cache.put(norm, entry, 256)
-        with contextlib.suppress(Exception):
-            _RECENT_DEMOS_PATH.parent.mkdir(parents=True, exist_ok=True)
-            _RECENT_DEMOS_PATH.write_text(json.dumps(self._recent_entries, indent=2), encoding="utf-8")
+        self._persist_recent_entries()
+        self._refresh_recent_list_ui()
+        self._rebuild_quick_search_trie()
+
+    def remove_recent_demo(self, demo_path: str) -> bool:
+        """Delete a single entry from Recent Matches, LRU cache, and disk persistence."""
+        target = str(demo_path or "")
+        before_len = len(self._recent_entries)
+        self._recent_entries = [e for e in self._recent_entries if e.get("path") != target]
+        if len(self._recent_entries) == before_len:
+            return False
+        if self.recent_cache is not None:
+            with contextlib.suppress(Exception):
+                if hasattr(self.recent_cache, "delete"):
+                    self.recent_cache.delete(target)
+                elif hasattr(self.recent_cache, "remove"):
+                    self.recent_cache.remove(target)
+                else:
+                    self.recent_cache.clear()
+                    for e in self._recent_entries:
+                        self.recent_cache.put(e["path"], e, 256)
+        self._persist_recent_entries()
+        self._refresh_recent_list_ui()
+        self._rebuild_quick_search_trie()
+        return True
+
+    def clear_recent_demos(self) -> None:
+        """Remove all entries from Recent Matches and persist empty history to disk."""
+        self._recent_entries = []
+        if self.recent_cache is not None:
+            with contextlib.suppress(Exception):
+                self.recent_cache.clear()
+        self._persist_recent_entries()
         self._refresh_recent_list_ui()
         self._rebuild_quick_search_trie()
 
     def _refresh_recent_list_ui(self) -> None:
         self.list_recent.clear()
+        if hasattr(self, "btn_clear_recent"):
+            self.btn_clear_recent.setVisible(len(self._recent_entries) > 0)
         if not self._recent_entries:
             empty = QListWidgetItem("No recent replays yet. Press Ctrl+O or click Open .DEM File.")
             empty.setFlags(Qt.ItemFlag.NoItemFlags)
             self.list_recent.addItem(empty)
             return
         for entry in self._recent_entries:
-            thumb_pm = _load_map_banner_pixmap(entry["map_name"], 56, 32, add_scrim=False)
-            item = QListWidgetItem(QIcon(thumb_pm), f"{entry['name']}  ({entry['map_name']})")
+            item = QListWidgetItem()
             item.setToolTip(entry["path"])
             item.setData(Qt.ItemDataRole.UserRole, entry)
+            item.setSizeHint(QSize(0, 52))
             self.list_recent.addItem(item)
+
+            row_w = QWidget()
+            row_w.setStyleSheet("background: transparent;")
+            rl = QHBoxLayout(row_w)
+            rl.setContentsMargins(8, 6, 8, 6)
+            rl.setSpacing(10)
+
+            thumb_lbl = QLabel()
+            thumb_lbl.setFixedSize(60, 34)
+            thumb_lbl.setPixmap(_load_map_banner_pixmap(entry["map_name"], 60, 34, add_scrim=False))
+            thumb_lbl.setStyleSheet("border: 1px solid #242A36; border-radius: 4px; background: #12151C;")
+            rl.addWidget(thumb_lbl)
+
+            text_box = QVBoxLayout()
+            text_box.setContentsMargins(0, 0, 0, 0)
+            text_box.setSpacing(2)
+            lbl_n = QLabel(entry["name"])
+            lbl_n.setFont(make_ui_font(9, QFont.Weight.DemiBold))
+            lbl_n.setStyleSheet("color: #EDF0F5; background: transparent; border: none;")
+            lbl_m = QLabel(entry["map_name"])
+            lbl_m.setFont(make_mono_font(8))
+            lbl_m.setStyleSheet("color: #949EAE; background: transparent; border: none;")
+            text_box.addWidget(lbl_n)
+            text_box.addWidget(lbl_m)
+            rl.addLayout(text_box, stretch=1)
+
+            btn_del = QToolButton(row_w)
+            btn_del.setFixedSize(28, 28)
+            btn_del.setIcon(make_vector_icon("trash", color="#949EAE", size=15))
+            btn_del.setIconSize(QSize(15, 15))
+            btn_del.setToolTip("Remove from Recent Matches")
+            btn_del.setStyleSheet(
+                "QToolButton { background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 0px; }"
+                "QToolButton:hover { background-color: rgba(217, 75, 75, 38); border-color: #D94B4B; }"
+            )
+            e_path = entry["path"]
+            btn_del.clicked.connect(lambda _c=False, p=e_path: self.remove_recent_demo(p))
+            rl.addWidget(btn_del)
+
+            self.list_recent.setItemWidget(item, row_w)
 
     def _rebuild_quick_search_trie(self) -> None:
         if self.search_trie is None:
@@ -3339,16 +3559,20 @@ class CS2StratLabWindow(QMainWindow):
             self.bus.emit_toast("ERROR", "DemoIngestService unavailable.")
             return None
 
+        fname = Path(filepath).name
         self.menu_loading_box.show()
-        self.progress_bar.setValue(3)
-        self.lbl_loading_status.setText(f"Loading {Path(filepath).name}...")
-        self.replay_progress_bar.setValue(3)
+        self.progress_bar.setValue(6)
+        self.lbl_loading_status.setText(f"Loading {fname}...")
+        self.replay_progress_bar.setValue(6)
         self.replay_progress_bar.show()
+        if not sync:
+            self._loading_overlay.start_display(fname)
 
         if sync:
             payload = self.ingest_service.load_demo_sync(filepath)
             self.menu_loading_box.hide()
             self.replay_progress_bar.hide()
+            self._loading_overlay.hide()
             return payload
 
         self.ingest_service.start_ingest(filepath)
@@ -3359,6 +3583,9 @@ class CS2StratLabWindow(QMainWindow):
             self.ingest_service.cancel_active_workers()
         self.menu_loading_box.hide()
         self.replay_progress_bar.hide()
+        self._loading_overlay.hide()
+        if self.current_match is None:
+            self.stack.setCurrentIndex(self.SCREEN_MAIN_MENU)
         self.bus.emit_toast("WARNING", "Demo loading cancelled.")
 
     def _on_ingest_progress(self, pct: int, message: str) -> None:
@@ -3367,10 +3594,13 @@ class CS2StratLabWindow(QMainWindow):
         self.lbl_loading_status.setText(str(message))
         self.replay_progress_bar.setValue(p_val)
         self.replay_progress_bar.setFormat(f"{p_val}% - {message}")
+        if self._loading_overlay.isVisible():
+            self._loading_overlay.set_progress(p_val, str(message))
 
     def _on_ingest_failed(self, error_message: str) -> None:
         self.menu_loading_box.hide()
         self.replay_progress_bar.hide()
+        self._loading_overlay.hide()
         self.bus.emit_toast("ERROR", error_message)
         if self.isVisible():
             QMessageBox.critical(self, "CS2 Demo Parse Error", str(error_message))
@@ -3382,14 +3612,33 @@ class CS2StratLabWindow(QMainWindow):
         self.bus.emit_toast("INFO", "Loaded Mirage Demo Sandbox (offline simulation).")
 
     def close_current_demo(self, return_to_menu: bool = True) -> None:
+        """Stop playback, cancel/detach background loaders, clear replay state, and optionally go Home."""
         self.is_playing = False
-        self._playback_timer.stop()
-        self.btn_play_pause.setIcon(make_vector_icon("play", size=17))
+        with contextlib.suppress(Exception):
+            self._playback_timer.stop()
+        with contextlib.suppress(Exception):
+            self.tactic_screen.stop_playback()
+        with contextlib.suppress(Exception):
+            self.btn_play_pause.setIcon(make_vector_icon("play", size=17))
 
         if self.ingest_service is not None and hasattr(self.ingest_service, "cancel_active_workers"):
-            self.ingest_service.cancel_active_workers()
-        self.menu_loading_box.hide()
-        self.replay_progress_bar.hide()
+            with contextlib.suppress(Exception):
+                self.ingest_service.cancel_active_workers()
+        with contextlib.suppress(Exception):
+            self.menu_loading_box.hide()
+            self.replay_progress_bar.hide()
+            self._loading_overlay.hide()
+
+        popup = QApplication.activePopupWidget()
+        if popup is not None:
+            with contextlib.suppress(Exception):
+                popup.close()
+        if self.scoreboard_modal is not None:
+            with contextlib.suppress(Exception):
+                self.scoreboard_modal.close_modal()
+        if self._shortcuts_dialog is not None and self._shortcuts_dialog.isVisible():
+            with contextlib.suppress(Exception):
+                self._shortcuts_dialog.hide()
 
         self.current_match = None
         self.match_payload = {}
@@ -3397,36 +3646,48 @@ class CS2StratLabWindow(QMainWindow):
         self.sorted_ticks = []
         self.match_kills = []
         self._last_econ_round = -1
+        self._mistakes_scanned_for_match = False
         self.current_frame_idx = 0
         self.playback_frame_pos = 0.0
         self.pinned_player = None
         self.detected_mistakes = []
         self.global_sound_enabled = False
         self.heatmap_enabled = False
+        self.callouts_enabled = False
         self.debug_graph_enabled = False
+        self._tab_opened_by_press = False
 
-        self.map_canvas.clear_state()
-        self.map_canvas.set_layer_enabled("HeatmapOverlayLayer", False)
-        self.map_canvas.set_layer_enabled("AICoachLayer", False)
-        self.bus.sig_sound_radius_toggled.emit("ALL", False)
-        self.bus.sig_debug_graph_toggled.emit(False)
-        self.bus.sig_player_unpinned.emit()
+        with contextlib.suppress(Exception):
+            self.map_canvas.clear_state()
+            self.map_canvas.set_layer_enabled("HeatmapOverlayLayer", False)
+            self.map_canvas.set_layer_enabled("AICoachLayer", False)
+            self.map_canvas.set_layer_enabled("CalloutOverlayLayer", False)
+            self.bus.sig_sound_radius_toggled.emit("ALL", False)
+            self.bus.sig_debug_graph_toggled.emit(False)
+            self.bus.sig_player_unpinned.emit()
 
         if self.killfeed_widget is not None and hasattr(self.killfeed_widget, "clear"):
-            self.killfeed_widget.clear()
+            with contextlib.suppress(Exception):
+                self.killfeed_widget.clear()
         if getattr(self, "lbl_freeze_econ_pill", None) is not None:
-            self.lbl_freeze_econ_pill.hide()
-        if self.scoreboard_modal is not None and self.scoreboard_modal.isVisible():
-            self.scoreboard_modal.hide()
+            with contextlib.suppress(Exception):
+                self.lbl_freeze_econ_pill.hide()
 
-        self.list_mistakes.clear()
-        self.lbl_mistakes_count.setText("Incidents: 0")
-        self.list_ai_steps.clear()
-        self.lbl_ai_call.setText("Ready for Macro Analysis")
-        self.lbl_replay_source.setText("")
-        self.btn_sound_radius.setChecked(False)
-        self.btn_heatmap.setChecked(False)
-        self.btn_graph_xray.setChecked(False)
+        with contextlib.suppress(Exception):
+            self.list_mistakes.clear()
+            self.lbl_mistakes_count.setText("Incidents: 0")
+            self.list_ai_steps.clear()
+            self.lbl_ai_call.setText("Ready for Macro Analysis")
+            self.lbl_replay_source.setText("")
+            self.btn_sound_radius.setChecked(False)
+            self.btn_heatmap.setChecked(False)
+            self.btn_callouts.setChecked(False)
+            self.btn_graph_xray.setChecked(False)
+            self._scrubber_updating = True
+            self.slider_tick.setMinimum(0)
+            self.slider_tick.setMaximum(0)
+            self.slider_tick.setValue(0)
+            self._scrubber_updating = False
 
         while self.round_jump_layout.count() > 0:
             item = self.round_jump_layout.takeAt(0)
@@ -3434,15 +3695,20 @@ class CS2StratLabWindow(QMainWindow):
                 item.widget().deleteLater()
 
         if return_to_menu:
-            self.return_to_main_menu()
+            self.stack.setCurrentIndex(self.SCREEN_MAIN_MENU)
+            self._refresh_recent_list_ui()
 
     def return_to_main_menu(self) -> None:
-        self.tactic_screen.stop_playback()
+        """Unconditionally clean up active replay/loader/overlays and navigate to Screen 0."""
+        self.close_current_demo(return_to_menu=True)
         self.stack.setCurrentIndex(self.SCREEN_MAIN_MENU)
+        self._refresh_recent_list_ui()
 
     def open_tactic_board(self, map_name: str = "de_mirage", seed_frame: dict[str, Any] | None = None) -> None:
         if self.is_playing:
             self.toggle_playback()
+        if self.scoreboard_modal is not None and self.scoreboard_modal.isVisible():
+            self.scoreboard_modal.close_modal()
         self.tactic_screen.load_map(map_name, seed_frame=seed_frame)
         self.stack.setCurrentIndex(self.SCREEN_TACTIC_BOARD)
 
@@ -3454,9 +3720,7 @@ class CS2StratLabWindow(QMainWindow):
 
     def _load_graph_for_map(self, map_name: str) -> None:
         self.map_graph = MapGraph()
-        mir_path = _ROOT_DIR / "config" / "mir_callout_graph.json"
-        if map_name.lower() == "de_mirage" and mir_path.is_file():
-            self.map_graph.load_from_json(mir_path)
+        self.map_graph.load_for_map(map_name)
         if hasattr(self, "ai_coach"):
             self.ai_coach.map_graph = self.map_graph
 
@@ -3470,6 +3734,8 @@ class CS2StratLabWindow(QMainWindow):
 
         self.menu_loading_box.hide()
         self.replay_progress_bar.hide()
+        self._loading_overlay.hide()
+        self._mistakes_scanned_for_match = False
 
         self.current_match = payload
         self.match_payload = payload
@@ -3514,7 +3780,10 @@ class CS2StratLabWindow(QMainWindow):
             for r_num in round_nums:
                 r_btn = QPushButton(f"R{r_num}")
                 r_btn.setFixedSize(36, 24)
-                r_btn.setStyleSheet("QPushButton { padding: 1px 3px; font-family: Consolas; font-size: 10px; }")
+                r_btn.setToolTip(f"Jump to Round {r_num}")
+                r_btn.setStyleSheet(
+                    'QPushButton { padding: 1px 3px; font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospace; font-size: 10px; }'
+                )
                 r_btn.clicked.connect(lambda _c=False, rn=r_num: self.bus.sig_round_changed.emit(rn))
                 self.round_jump_layout.addWidget(r_btn)
             self.round_jump_layout.addStretch(1)
@@ -3540,7 +3809,7 @@ class CS2StratLabWindow(QMainWindow):
             first_r = self.bridge.quick_sort([int(r) for r in snapshots.keys()])[0]
             start_idx = int(snapshots.get(first_r, snapshots.get(str(first_r), 0)))
         self.seek_to_frame_index(start_idx)
-        self._run_mistake_scan(silent=True)
+        self.lbl_mistakes_count.setText("Incidents: Ready (Open tab or Rescan)")
 
     def toggle_playback(self) -> None:
         if self.stack.currentIndex() != self.SCREEN_REPLAY or not self.frames:
@@ -3820,6 +4089,15 @@ class CS2StratLabWindow(QMainWindow):
             if target is not None:
                 idx = int(target)
                 self.seek_to_frame_index(idx) if 0 <= idx < len(self.frames) else self.seek_to_tick(idx)
+                ai_layer = self.map_canvas.get_layer("AICoachLayer")
+                if ai_layer is not None and ai_layer.enabled:
+                    self._on_ai_analysis_requested()
+
+    def _toggle_callouts_overlay(self) -> None:
+        self.callouts_enabled = not self.callouts_enabled
+        self.btn_callouts.setChecked(self.callouts_enabled)
+        self.map_canvas.set_layer_enabled("CalloutOverlayLayer", self.callouts_enabled)
+        self.map_canvas.update()
 
     def _on_player_pinned(self, player: dict[str, Any]) -> None:
         if isinstance(player, dict):
@@ -3914,6 +4192,7 @@ class CS2StratLabWindow(QMainWindow):
         self.lbl_ai_call.setText("AI Overlay Cleared")
 
     def _run_mistake_scan(self, silent: bool = False) -> None:
+        self._mistakes_scanned_for_match = True
         self.detected_mistakes = self.mistake_scanner.scan_match(self.frames, map_graph=self.map_graph)
         self.lbl_mistakes_count.setText(f"Incidents: {len(self.detected_mistakes)}")
         self.list_mistakes.clear()
@@ -4005,8 +4284,9 @@ class CS2StratLabWindow(QMainWindow):
 def main() -> int:
     """Launch the CS2 StratLab desktop application on Screen 0 (Main Menu)."""
     app = QApplication(sys.argv)
+    ui_fam, mono_fam = load_app_fonts(app)
     window = CS2StratLabWindow()
-    print("CS2 STRATLAB LAUNCHED ON MAIN MENU (60 FPS + PRO UI + TACTIC BOARD)")
+    print(f"CS2 STRATLAB LAUNCHED ON MAIN MENU (Fonts: {ui_fam} / {mono_fam})")
     window.show()
     return app.exec()
 

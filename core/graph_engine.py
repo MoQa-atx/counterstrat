@@ -260,6 +260,108 @@ class MapGraph:
                 bidirectional=bool(e_raw.get("bidirectional", True)),
             )
 
+    def load_for_map(self, map_name: str, config_dir: str | Path | None = None) -> bool:
+        """Load MapGraph for any competitive CS2 map (Mirage full graph or map_callouts.json)."""
+        key = str(map_name or "de_mirage").strip().lower()
+        cfg_dir = Path(config_dir) if config_dir is not None else (Path(__file__).resolve().parent.parent / "config")
+
+        if key == "de_mirage":
+            mir_path = cfg_dir / "mir_callout_graph.json"
+            if mir_path.is_file():
+                self.load_from_json(mir_path)
+                return True
+
+        callouts_path = cfg_dir / "map_callouts.json"
+        if not callouts_path.is_file():
+            return False
+
+        with callouts_path.open("r", encoding="utf-8") as handle:
+            all_maps = json.load(handle)
+
+        entry = all_maps.get(key)
+        if not isinstance(entry, dict) or not entry.get("callouts"):
+            return False
+
+        self.nodes.clear()
+        self.adjacency.clear()
+        self.map_name = key
+
+        role_to_zone = {
+            "site": "SITE",
+            "mid": "MID",
+            "spawn": "SPAWN",
+            "choke": "CHOKE",
+        }
+
+        for raw_c in entry.get("callouts", []):
+            if not isinstance(raw_c, dict):
+                continue
+            nid = str(raw_c.get("id") or raw_c.get("name", "")).strip().upper().replace(" ", "_")
+            if not nid:
+                continue
+            role = str(raw_c.get("role", "choke")).lower()
+            is_site: str | None = None
+            if nid == "A_SITE" or (role == "site" and nid.startswith("A")):
+                is_site = "A"
+            elif nid == "B_SITE" or (role == "site" and nid.startswith("B")):
+                is_site = "B"
+            self.add_node(
+                GraphNode(
+                    node_id=nid,
+                    display_name=str(raw_c.get("name", nid)),
+                    x=float(raw_c.get("x", 0.0)),
+                    y=float(raw_c.get("y", 0.0)),
+                    zone_group=role_to_zone.get(role, "MID"),
+                    is_bombsite=is_site,
+                    radius_units=200.0,
+                )
+            )
+
+        raw_edges = entry.get("edges", [])
+        added_pairs: set[tuple[str, str]] = set()
+        if isinstance(raw_edges, list) and raw_edges:
+            for pair in raw_edges:
+                if not isinstance(pair, (list, tuple)) or len(pair) < 2:
+                    continue
+                u, v = str(pair[0]), str(pair[1])
+                if u not in self.nodes or v not in self.nodes or u == v:
+                    continue
+                canon = (u, v) if u < v else (v, u)
+                if canon in added_pairs:
+                    continue
+                added_pairs.add(canon)
+                nu, nv = self.nodes[u], self.nodes[v]
+                dist = math.hypot(nu.x - nv.x, nu.y - nv.y)
+                t_sec = max(0.8, round(dist / 250.0, 2))
+                c_type = "chokepoint" if (nu.zone_group == "CHOKE" or nv.zone_group == "CHOKE") else "open"
+                self.add_edge(u, v, base_time_sec=t_sec, corridor_type=c_type, bidirectional=True)
+        else:
+            # Fallback auto-connect 3 nearest neighbors (inline insertion selection, no built-in sort)
+            node_ids = list(self.nodes.keys())
+            for u in node_ids:
+                nu = self.nodes[u]
+                dists: list[tuple[float, str]] = []
+                for v in node_ids:
+                    if u == v:
+                        continue
+                    nv = self.nodes[v]
+                    d = math.hypot(nu.x - nv.x, nu.y - nv.y)
+                    # Insert into top-3 ascending
+                    dists.append((d, v))
+                    j = len(dists) - 1
+                    while j > 0 and dists[j][0] < dists[j - 1][0]:
+                        dists[j], dists[j - 1] = dists[j - 1], dists[j]
+                        j -= 1
+                    if len(dists) > 3:
+                        dists.pop()
+                for d, v in dists:
+                    canon = (u, v) if u < v else (v, u)
+                    if canon not in added_pairs:
+                        added_pairs.add(canon)
+                        self.add_edge(u, v, base_time_sec=max(0.8, round(d / 250.0, 2)), bidirectional=True)
+
+        return len(self.nodes) > 0
+
     def resolve_world_to_node(self, wx: float, wy: float) -> str:
         """Return the node_id of the closest GraphNode to CS2 world (wx, wy) in O(V)."""
         if not self.nodes:

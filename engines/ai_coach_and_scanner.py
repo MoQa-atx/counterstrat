@@ -127,14 +127,33 @@ def _world_to_radar_safe(camera: Any, wx: float, wy: float) -> tuple[float, floa
 # ====================================================================
 
 class MacroAICoachEngine:
-    """Deterministic 5v5 Macro AI Coach backed by MapGraph BFS, Dijkstra, and A*."""
+    """Reactive all-map 5v5 Macro AI Coach backed by MapGraph BFS, Dijkstra, and A*."""
 
     def __init__(self, map_graph: MapGraph | None = None) -> None:
         self.map_graph: MapGraph = map_graph if map_graph is not None else MapGraph()
-        if not self.map_graph.nodes:
-            default_graph_path = Path(__file__).resolve().parent.parent / "config" / "mir_callout_graph.json"
-            if default_graph_path.is_file():
-                self.map_graph.load_from_json(default_graph_path)
+        self._graph_cache: dict[str, MapGraph] = {}
+        if self.map_graph.nodes:
+            self._graph_cache[self.map_graph.map_name.lower()] = self.map_graph
+        else:
+            if self.map_graph.load_for_map("de_mirage"):
+                self._graph_cache["de_mirage"] = self.map_graph
+
+    def _get_graph_for_map(self, map_name: str) -> MapGraph:
+        """Return a loaded MapGraph for any competitive map (cached per map)."""
+        key = str(map_name or "de_mirage").strip().lower()
+        if self.map_graph.nodes and self.map_graph.map_name.lower() == key:
+            self._graph_cache[key] = self.map_graph
+            return self.map_graph
+        cached = self._graph_cache.get(key)
+        if cached is not None and cached.nodes:
+            self.map_graph = cached
+            return cached
+        graph = MapGraph()
+        if graph.load_for_map(key):
+            self._graph_cache[key] = graph
+            self.map_graph = graph
+            return graph
+        return self.map_graph
 
     def analyze_frame(
         self,
@@ -143,14 +162,13 @@ class MacroAICoachEngine:
         focus_side: str | None = None,
         pinned_player_id: str | None = None,
     ) -> dict[str, Any]:
-        """Analyze a live TickFrameDict and produce vector arrows, utility targets, and callouts."""
+        """Analyze live TickFrameDict and produce state-driven calls, A* arrows, and utility targets."""
         resolved_side = self._resolve_focus_side(frame, focus_side, pinned_player_id)
-        active_map = str(getattr(camera, "map_name", self.map_graph.map_name)).lower()
-
-        if active_map != self.map_graph.map_name.lower() or not self.map_graph.nodes:
+        active_map = str(getattr(camera, "map_name", self.map_graph.map_name or "de_mirage")).lower()
+        graph = self._get_graph_for_map(active_map)
+        if not graph.nodes or graph.map_name.lower() != active_map:
             return self._analyze_geometric_fallback(frame, camera, resolved_side)
-
-        return self._analyze_with_graph(frame, camera, resolved_side)
+        return self._analyze_with_graph(graph, frame, camera, resolved_side)
 
     @staticmethod
     def _resolve_focus_side(
@@ -161,435 +179,681 @@ class MacroAICoachEngine:
         """Choose target coaching side ('T' or 'CT')."""
         if isinstance(focus_side, str) and focus_side.strip().upper() in ("T", "CT"):
             return focus_side.strip().upper()
-
         if pinned_player_id:
             for player in frame.get("players", []):
                 if isinstance(player, dict) and str(player.get("steam_id", "")) == pinned_player_id:
                     p_side = str(player.get("side", "")).upper()
                     if p_side in ("T", "CT"):
                         return p_side
-
         bomb_state = str(frame.get("bomb_state", "carried")).lower()
         return "CT" if bomb_state == "planted" else "T"
 
-    def _detect_planted_site(self, frame: dict[str, Any]) -> str:
-        """Infer whether the planted C4 is on A_SITE or B_SITE."""
-        a_node = self.map_graph.nodes.get("A_SITE")
-        b_node = self.map_graph.nodes.get("B_SITE")
-        if a_node is None or b_node is None:
-            return "A_SITE"
-
-        if "bomb_x" in frame and "bomb_y" in frame:
-            bx = float(frame["bomb_x"])
-            by = float(frame["bomb_y"])
-            da = math.hypot(bx - a_node.x, by - a_node.y)
-            db = math.hypot(bx - b_node.x, by - b_node.y)
-            return "A_SITE" if da <= db else "B_SITE"
-
-        # Infer from C4 carrier position or alive T centroid
-        t_xs: list[float] = []
-        t_ys: list[float] = []
-        for player in frame.get("players", []):
-            if not isinstance(player, dict):
+    @staticmethod
+    def _count_team_utility(players: list[dict[str, Any]]) -> dict[str, int]:
+        """Count smokes, flashes, molotovs, and HE grenades currently held by alive players."""
+        counts = {"smoke": 0, "flash": 0, "molotov": 0, "he": 0}
+        for p in players:
+            inv = p.get("inventory", [])
+            if not isinstance(inv, list):
                 continue
-            if player.get("has_c4", False):
-                px = float(player.get("x", 0.0))
-                py = float(player.get("y", 0.0))
-                da = math.hypot(px - a_node.x, py - a_node.y)
-                db = math.hypot(px - b_node.x, py - b_node.y)
-                return "A_SITE" if da <= db else "B_SITE"
-            if player.get("is_alive", True) and str(player.get("side", "")).upper() == "T":
-                t_xs.append(float(player.get("x", 0.0)))
-                t_ys.append(float(player.get("y", 0.0)))
-
-        if t_xs:
-            cx = sum(t_xs) / len(t_xs)
-            cy = sum(t_ys) / len(t_ys)
-            da = math.hypot(cx - a_node.x, cy - a_node.y)
-            db = math.hypot(cx - b_node.x, cy - b_node.y)
-            return "A_SITE" if da <= db else "B_SITE"
-        return "A_SITE"
+            for item in inv:
+                tok = str(item).strip().lower()
+                if "smoke" in tok:
+                    counts["smoke"] += 1
+                elif "flash" in tok:
+                    counts["flash"] += 1
+                elif "molotov" in tok or "incgrenade" in tok or "incendiary" in tok:
+                    counts["molotov"] += 1
+                elif tok in ("he", "hegrenade", "he grenade") or "hegrenade" in tok:
+                    counts["he"] += 1
+        return counts
 
     @staticmethod
-    def _format_cluster_summary(clusters: list[list[str]]) -> str:
-        """Produce a readable tactical cluster summary (e.g. '4-1 Split (Isolated: B_APARTMENTS)')."""
+    def _find_site_ids(graph: MapGraph) -> tuple[str, str]:
+        """Resolve A_SITE and B_SITE node IDs on any MapGraph."""
+        a_id = "A_SITE" if "A_SITE" in graph.nodes else ""
+        b_id = "B_SITE" if "B_SITE" in graph.nodes else ""
+        for nid, node in graph.nodes.items():
+            if not a_id and node.is_bombsite == "A":
+                a_id = nid
+            elif not b_id and node.is_bombsite == "B":
+                b_id = nid
+        if not a_id and graph.nodes:
+            a_id = next(iter(graph.nodes.keys()))
+        if not b_id and graph.nodes:
+            b_id = list(graph.nodes.keys())[-1]
+        return (a_id, b_id)
+
+    @staticmethod
+    def _detect_bomb_node(graph: MapGraph, frame: dict[str, Any], a_id: str, b_id: str) -> tuple[str, str]:
+        """Return (nearest_node_id, closest_site_id) for planted or dropped C4."""
+        bx = frame.get("bomb_x")
+        by = frame.get("bomb_y")
+        if bx is not None and by is not None:
+            bxf, byf = float(bx), float(by)
+            nid = graph.resolve_world_to_node(bxf, byf)
+            na, nb = graph.nodes[a_id], graph.nodes[b_id]
+            site = a_id if math.hypot(bxf - na.x, byf - na.y) <= math.hypot(bxf - nb.x, byf - nb.y) else b_id
+            return (nid, site)
+
+        for p in frame.get("players", []):
+            if isinstance(p, dict) and p.get("has_c4", False):
+                px, py = float(p.get("x", 0.0)), float(p.get("y", 0.0))
+                nid = graph.resolve_world_to_node(px, py)
+                na, nb = graph.nodes[a_id], graph.nodes[b_id]
+                site = a_id if math.hypot(px - na.x, py - na.y) <= math.hypot(px - nb.x, py - nb.y) else b_id
+                return (nid, site)
+
+        t_alive = [
+            p for p in frame.get("players", [])
+            if isinstance(p, dict) and p.get("is_alive", True) and str(p.get("side", "")).upper() == "T"
+        ]
+        if t_alive:
+            cx = sum(float(p.get("x", 0.0)) for p in t_alive) / len(t_alive)
+            cy = sum(float(p.get("y", 0.0)) for p in t_alive) / len(t_alive)
+            nid = graph.resolve_world_to_node(cx, cy)
+            na, nb = graph.nodes[a_id], graph.nodes[b_id]
+            site = a_id if math.hypot(cx - na.x, cy - na.y) <= math.hypot(cx - nb.x, cy - nb.y) else b_id
+            return (nid, site)
+        return (a_id, a_id)
+
+    @staticmethod
+    def _site_neighbors(graph: MapGraph, site_id: str) -> list[str]:
+        """Return adjacent node IDs ordered by descending danger/chokepoint priority."""
+        edges = graph.adjacency.get(site_id, [])
+        scored: list[tuple[float, str]] = []
+        seen: set[str] = set()
+        for e in edges:
+            tid = e.target_id
+            if tid in seen or tid == site_id:
+                continue
+            seen.add(tid)
+            sc = e.risk_penalty + (2.0 if e.corridor_type == "chokepoint" else 0.0)
+            scored.append((sc, tid))
+            j = len(scored) - 1
+            while j > 0 and scored[j][0] > scored[j - 1][0]:
+                scored[j], scored[j - 1] = scored[j - 1], scored[j]
+                j -= 1
+        return [nid for _sc, nid in scored]
+
+    @staticmethod
+    def _format_cluster_summary(graph: MapGraph, clusters: list[list[str]]) -> str:
+        """Produce readable tactical cluster summary using human-friendly callout names."""
         if not clusters:
             return "No Alive Friendly Units"
         ordered = _sort_clusters_desc(clusters)
+
+        def _dn(nid: str) -> str:
+            n = graph.nodes.get(nid)
+            return n.display_name if n is not None else nid
+
         if len(ordered) == 1:
-            n = len(ordered[0])
-            return f"{n}-Man Stack (Core: {ordered[0][0]})"
+            return f"{len(ordered[0])}-Man Stack (Core: {_dn(ordered[0][0])})"
         shape = "-".join(str(len(c)) for c in ordered)
         tail = ordered[-1]
         if len(tail) == 1:
-            return f"{shape} Split (Isolated: {tail[0]})"
-        return f"{shape} Split (Primary: {ordered[0][0]}, Secondary: {ordered[1][0]})"
+            return f"{shape} Split (Lurk/Anchor: {_dn(tail[0])})"
+        return f"{shape} Split ({_dn(ordered[0][0])} + {_dn(ordered[1][0])})"
 
+    @staticmethod
     def _path_to_arrows(
-        self,
+        graph: MapGraph,
         path_nodes: list[str],
         camera: Any,
         label_prefix: str,
         color: str,
         start_step: int,
+        origin_world: tuple[float, float] | None = None,
     ) -> list[dict[str, Any]]:
-        """Convert a graph node path into condensed AICoachLayer Bezier arrows."""
-        if len(path_nodes) < 2:
+        """Convert graph path into 1-2 crisp Bezier vectors anchored on live player origin."""
+        if not path_nodes:
             return []
+        if len(path_nodes) == 1:
+            dst = graph.nodes[path_nodes[0]]
+            if origin_world is None:
+                return []
+            fx, fy = _world_to_radar_safe(camera, origin_world[0], origin_world[1])
+            tx, ty = _world_to_radar_safe(camera, dst.x, dst.y)
+            if math.hypot(tx - fx, ty - fy) < 12.0:
+                return []
+            return [
+                {
+                    "from_px": round(fx, 2), "from_py": round(fy, 2),
+                    "to_px": round(tx, 2), "to_py": round(ty, 2),
+                    "label": f"{label_prefix} -> {dst.display_name}",
+                    "color": color, "step": start_step,
+                }
+            ]
 
-        # Condense long paths to at most 2 crisp macro movement vectors
-        segments: list[tuple[str, str]] = []
+        segments: list[tuple[tuple[float, float], str]] = []
+        first_origin = origin_world if origin_world is not None else (
+            graph.nodes[path_nodes[0]].x, graph.nodes[path_nodes[0]].y
+        )
         if len(path_nodes) <= 3:
-            segments.append((path_nodes[0], path_nodes[-1]))
+            segments.append((first_origin, path_nodes[-1]))
         else:
             mid_idx = len(path_nodes) // 2
-            segments.append((path_nodes[0], path_nodes[mid_idx]))
-            segments.append((path_nodes[mid_idx], path_nodes[-1]))
+            mid_node = graph.nodes[path_nodes[mid_idx]]
+            segments.append((first_origin, path_nodes[mid_idx]))
+            segments.append(((mid_node.x, mid_node.y), path_nodes[-1]))
 
         arrows: list[dict[str, Any]] = []
         step = start_step
-        for src_id, dst_id in segments:
-            src = self.map_graph.nodes[src_id]
-            dst = self.map_graph.nodes[dst_id]
-            from_px, from_py = _world_to_radar_safe(camera, src.x, src.y)
-            to_px, to_py = _world_to_radar_safe(camera, dst.x, dst.y)
+        for (ox, oy), dst_id in segments:
+            dst = graph.nodes[dst_id]
+            fx, fy = _world_to_radar_safe(camera, ox, oy)
+            tx, ty = _world_to_radar_safe(camera, dst.x, dst.y)
+            if math.hypot(tx - fx, ty - fy) < 8.0:
+                continue
             arrows.append(
                 {
-                    "from_px": round(from_px, 2),
-                    "from_py": round(from_py, 2),
-                    "to_px": round(to_px, 2),
-                    "to_py": round(to_py, 2),
+                    "from_px": round(fx, 2), "from_py": round(fy, 2),
+                    "to_px": round(tx, 2), "to_py": round(ty, 2),
                     "label": f"{label_prefix} -> {dst.display_name}",
-                    "color": color,
-                    "step": step,
+                    "color": color, "step": step,
                 }
             )
             step += 1
         return arrows
 
+    @staticmethod
     def _make_utility_target(
-        self,
+        graph: MapGraph,
         node_id: str,
         util_type: str,
         label: str,
         camera: Any,
     ) -> dict[str, Any] | None:
-        """Build an AICoachLayer utility target anchored at a callout node."""
-        node = self.map_graph.nodes.get(node_id)
+        """Build an AICoachLayer utility target anchored at a map callout node."""
+        node = graph.nodes.get(node_id)
         if node is None:
             return None
         px, py = _world_to_radar_safe(camera, node.x, node.y)
-        color_map = {
-            "smoke": "#E2E8F0",
-            "flash": "#FFF59D",
-            "molotov": "#FF6D00",
-        }
+        color_map = {"smoke": "#E2E8F0", "flash": "#F2D879", "molotov": "#E57A3C"}
         return {
-            "px": round(px, 2),
-            "py": round(py, 2),
-            "type": util_type,
-            "label": label,
-            "color": color_map.get(util_type, "#00E676"),
+            "px": round(px, 2), "py": round(py, 2),
+            "type": util_type, "label": label,
+            "color": color_map.get(util_type, "#3BA56B"),
         }
+
+    def _add_gated_utility(
+        self,
+        graph: MapGraph,
+        targets: list[dict[str, Any]],
+        avail: dict[str, int],
+        node_id: str,
+        util_type: str,
+        label: str,
+        camera: Any,
+    ) -> bool:
+        """Only recommend utility types that alive teammates actually possess."""
+        if avail.get(util_type, 0) <= 0:
+            return False
+        obj = self._make_utility_target(graph, node_id, util_type, label, camera)
+        if obj is None:
+            return False
+        targets.append(obj)
+        avail[util_type] -= 1
+        return True
 
     def _analyze_with_graph(
         self,
+        graph: MapGraph,
         frame: dict[str, Any],
         camera: Any,
         focus_side: str,
     ) -> dict[str, Any]:
-        """Run full MapGraph BFS + Dijkstra + A* analysis for de_mirage."""
-        players = frame.get("players", [])
+        """Run multi-branch reactive BFS/Dijkstra/A* tactical analysis on any loaded MapGraph."""
+        a_id, b_id = self._find_site_ids(graph)
+        a_node, b_node = graph.nodes[a_id], graph.nodes[b_id]
+
         friendlies: list[dict[str, Any]] = []
         enemies: list[dict[str, Any]] = []
         friendly_nodes: list[str] = []
+        friendly_by_node: dict[str, dict[str, Any]] = {}
         enemy_nodes: list[str] = []
 
-        for player in players:
+        for player in frame.get("players", []):
             if not isinstance(player, dict) or not player.get("is_alive", True):
                 continue
             p_side = str(player.get("side", "")).upper()
-            nid = self.map_graph.resolve_world_to_node(
-                float(player.get("x", 0.0)),
-                float(player.get("y", 0.0)),
-            )
+            wx, wy = float(player.get("x", 0.0)), float(player.get("y", 0.0))
+            nid = graph.resolve_world_to_node(wx, wy)
             if p_side == focus_side:
                 friendlies.append(player)
                 friendly_nodes.append(nid)
+                friendly_by_node.setdefault(nid, player)
             elif p_side in ("T", "CT"):
                 enemies.append(player)
                 enemy_nodes.append(nid)
 
-        self.map_graph.update_dynamic_risk_weights(frame, friendly_side=focus_side)
-        clusters = _sort_clusters_desc(
-            self.map_graph.bfs_connected_clusters(friendly_nodes, max_hop_distance=2)
-        )
-        cluster_summary = self._format_cluster_summary(clusters)
+        graph.update_dynamic_risk_weights(frame, friendly_side=focus_side)
+        clusters = _sort_clusters_desc(graph.bfs_connected_clusters(friendly_nodes, max_hop_distance=2))
+        cluster_summary = self._format_cluster_summary(graph, clusters)
 
+        f_cnt = len(friendlies)
+        e_cnt = len(enemies)
         bomb_state = str(frame.get("bomb_state", "carried")).lower()
         time_rem = float(frame.get("time_remaining_sec", 60.0))
+        bomb_rem = float(frame.get("bomb_time_left", time_rem)) if bomb_state == "planted" else time_rem
+        avail_util = self._count_team_utility(friendlies)
+        total_util = avail_util["smoke"] + avail_util["flash"] + avail_util["molotov"]
+        util_budget = dict(avail_util)
+
         active_smokes = sum(
             1 for u in frame.get("active_utilities", [])
             if isinstance(u, dict) and str(u.get("type", "")).lower() == "smoke"
         )
-        active_molotovs = sum(
+        active_mollies = sum(
             1 for u in frame.get("active_utilities", [])
             if isinstance(u, dict) and str(u.get("type", "")).lower() == "molotov"
         )
+
+        # Count enemy density near A_SITE vs B_SITE
+        e_near_a = 0
+        e_near_b = 0
+        for ep in enemies:
+            ex, ey = float(ep.get("x", 0.0)), float(ep.get("y", 0.0))
+            da = math.hypot(ex - a_node.x, ey - a_node.y)
+            db = math.hypot(ex - b_node.x, ey - b_node.y)
+            if da <= 1350.0 and da <= db:
+                e_near_a += 1
+            elif db <= 1350.0 and db < da:
+                e_near_b += 1
 
         arrows: list[dict[str, Any]] = []
         utility_targets: list[dict[str, Any]] = []
         recommended_steps: list[str] = []
         highlighted_path: list[str] = []
+        map_tag = graph.map_name.replace("de_", "").upper()
 
-        if not friendly_nodes:
-            debug_data = self.map_graph.export_debug_overlay_payload([], camera=camera)
+        if f_cnt == 0:
             return {
                 "focus_side": focus_side,
-                "tactical_call": f"{focus_side} ELIMINATED - NO ACTIVE PLAY",
-                "rationale": f"All {focus_side} players are eliminated on this tick.",
+                "tactical_call": f"{focus_side} ELIMINATED - ROUND OVER",
+                "rationale": f"No alive {focus_side} players remain on {map_tag}.",
                 "cluster_summary": cluster_summary,
-                "recommended_steps": ["Review previous engagement in Mistake Scanner."],
+                "recommended_steps": ["Inspect opening duel timing in Mistakes tab."],
                 "highlighted_path": [],
                 "arrows": [],
                 "utility_targets": [],
-                "debug_graph_data": debug_data,
+                "debug_graph_data": graph.export_debug_overlay_payload([], camera=camera),
             }
 
+        def _origin_for(nid: str) -> tuple[float, float]:
+            pl = friendly_by_node.get(nid)
+            if pl is not None:
+                return (float(pl.get("x", 0.0)), float(pl.get("y", 0.0)))
+            nd = graph.nodes[nid]
+            return (nd.x, nd.y)
+
+        def _dn(nid: str) -> str:
+            nd = graph.nodes.get(nid)
+            return nd.display_name if nd is not None else nid
+
         lead_node = clusters[0][0]
-        secondary_node = clusters[1][0] if len(clusters) > 1 else friendly_nodes[-1]
+        sec_node = clusters[1][0] if len(clusters) > 1 else friendly_nodes[-1]
+        t_accent = "#D49B38"
+        ct_accent = "#5390D9"
+        go_accent = "#3BA56B"
 
-        if focus_side == "T":
-            if bomb_state == "planted":
-                planted_site = self._detect_planted_site(frame)
-                site_letter = "A" if planted_site == "A_SITE" else "B"
-                anchor_targets = (
-                    ["FIREBOX", "PALACE_EXIT", "T_RAMP"]
-                    if site_letter == "A"
-                    else ["B_BENCH", "B_VAN", "B_APARTMENTS"]
-                )
-                primary_res = self.map_graph.a_star_path(lead_node, anchor_targets[0], use_risk_weights=True)
-                highlighted_path = primary_res["path"]
-                arrows.extend(
-                    self._path_to_arrows(highlighted_path, camera, "Anchor", "#FFB300", 1)
-                )
-                if secondary_node != lead_node:
-                    sec_res = self.map_graph.a_star_path(secondary_node, anchor_targets[1], use_risk_weights=True)
-                    arrows.extend(
-                        self._path_to_arrows(sec_res["path"], camera, "Crossfire", "#00E676", len(arrows) + 1)
+        # ------------------------------------------------------------------
+        # BRANCH 1 & 2: BOMB PLANTED (CT RETAKE / SAVE  vs  T POST-PLANT)
+        # ------------------------------------------------------------------
+        if bomb_state == "planted":
+            _bomb_node, planted_site = self._detect_bomb_node(graph, frame, a_id, b_id)
+            site_letter = "A" if planted_site == a_id else "B"
+            site_chokes = self._site_neighbors(graph, planted_site)
+
+            if focus_side == "CT":
+                if bomb_rem < 12.0:
+                    res = graph.a_star_path(lead_node, planted_site, use_risk_weights=False)
+                    highlighted_path = res["path"]
+                    arrows.extend(self._path_to_arrows(graph, highlighted_path, camera, "Sprint Defuse", "#D94B4B", 1, _origin_for(lead_node)))
+                    self._add_gated_utility(graph, utility_targets, util_budget, planted_site, "smoke", "SMOKE BOMB", camera)
+                    self._add_gated_utility(graph, utility_targets, util_budget, site_chokes[0] if site_chokes else planted_site, "flash", "POP FLASH", camera)
+                    tactical_call = f"URGENT STICK DEFUSE / FAST RETAKE ON {site_letter}"
+                    rationale = (
+                        f"Only {bomb_rem:.1f}s on C4 ({f_cnt}v{e_cnt} on {map_tag}). "
+                        f"No time for slow clears; sprint directly via {' -> '.join(_dn(n) for n in highlighted_path)} "
+                        f"({res['base_time_sec']:.1f}s) and stick defuse under smoke cover."
                     )
-                u_node = "TICKET_BOOTH" if site_letter == "A" else "MARKET_WINDOW"
-                u_target = self._make_utility_target(u_node, "smoke", f"DELAY {u_node}", camera)
-                if u_target:
-                    utility_targets.append(u_target)
-                m_node = "A_DEFAULT" if site_letter == "A" else "B_SITE"
-                m_target = self._make_utility_target(m_node, "molotov", "DENY DEFUSE", camera)
-                if m_target:
-                    utility_targets.append(m_target)
-
-                tactical_call = f"POST-PLANT CROSSFIRE HOLD ON {site_letter}"
-                rationale = (
-                    f"{len(friendlies)}v{len(enemies)} post-plant ({time_rem:.1f}s left). "
-                    f"Formation: {cluster_summary}. Avoid dry peeking CT retake lanes; "
-                    f"play tradeable crossfires around {planted_site} and hold defuse denial utility."
-                )
-                recommended_steps = [
-                    f"1. Lock passive crossfire from {anchor_targets[0]} and {anchor_targets[1]}.",
-                    f"2. Drop delay smoke toward {u_node} to isolate CT retake timings.",
-                    f"3. Save molotov to deny defuse on {m_node} after bomb tap.",
-                ]
-            else:
-                # Compare risk-weighted Dijkstra cost to A_SITE vs B_SITE across friendly nodes
-                cost_a_total = 0.0
-                cost_b_total = 0.0
-                for fn in friendly_nodes:
-                    dists, _ = self.map_graph.dijkstra_shortest_paths(fn, use_risk_weights=True)
-                    cost_a_total += dists.get("A_SITE", 99.0)
-                    cost_b_total += dists.get("B_SITE", 99.0)
-                avg_a = cost_a_total / len(friendly_nodes)
-                avg_b = cost_b_total / len(friendly_nodes)
-
-                target_site = "A_SITE" if avg_a <= avg_b else "B_SITE"
-                site_letter = "A" if target_site == "A_SITE" else "B"
-
-                primary_res = self.map_graph.a_star_path(lead_node, target_site, use_risk_weights=True)
-                highlighted_path = primary_res["path"]
-
-                via_node = highlighted_path[len(highlighted_path) // 2] if len(highlighted_path) >= 3 else lead_node
-                tactical_call = (
-                    f"{site_letter}-SITE SPLIT VIA {via_node}"
-                    if len(clusters) > 1
-                    else f"{site_letter}-SITE EXECUTE VIA {via_node}"
-                )
-
-                arrows.extend(
-                    self._path_to_arrows(highlighted_path, camera, "Main Pack", "#00E676", 1)
-                )
-
-                flank_target = "CONNECTOR" if site_letter == "A" else "SHORT_B"
-                if secondary_node != lead_node and secondary_node != flank_target:
-                    sec_res = self.map_graph.a_star_path(secondary_node, flank_target, use_risk_weights=True)
-                    arrows.extend(
-                        self._path_to_arrows(sec_res["path"], camera, "Split Pinch", "#FFB300", len(arrows) + 1)
-                    )
-
-                if site_letter == "A":
-                    for nid, utype, lbl in (
-                        ("JUNGLE", "smoke", "SMOKE JUNGLE"),
-                        ("TICKET_BOOTH", "smoke", "SMOKE CT"),
-                        ("A_SITE", "flash", "POP-FLASH A"),
-                    ):
-                        t_obj = self._make_utility_target(nid, utype, lbl, camera)
-                        if t_obj:
-                            utility_targets.append(t_obj)
                     recommended_steps = [
-                        f"1. Smoke JUNGLE and TICKET_BOOTH to cut CT rotators ({active_smokes} smokes live).",
-                        f"2. Lead pack paths {' -> '.join(highlighted_path)} ({primary_res['base_time_sec']:.1f}s base).",
-                        "3. Sync secondary split pinch through CONNECTOR/PALACE to break site anchor crossfires.",
+                        f"1. Sprint shortest path to {site_letter} Site ({res['base_time_sec']:.1f}s run time).",
+                        "2. Drop bomb smoke immediately if available and tap/stick defuse.",
+                        "3. Remaining CT holds post-plant swing angles instead of baiting.",
+                    ]
+                elif f_cnt <= 2 and e_cnt >= f_cnt + 2:
+                    escape_goal = "CT_SPAWN" if "CT_SPAWN" in graph.nodes else (b_id if planted_site == a_id else a_id)
+                    res = graph.a_star_path(lead_node, escape_goal, use_risk_weights=True)
+                    highlighted_path = res["path"]
+                    arrows.extend(self._path_to_arrows(graph, highlighted_path, camera, "Save Exit", ct_accent, 1, _origin_for(lead_node)))
+                    tactical_call = f"SAVE WEAPONS - LOW RETAKE ODDS ({f_cnt}v{e_cnt})"
+                    rationale = (
+                        f"Heavily outnumbered {f_cnt}v{e_cnt} retake on {site_letter} ({bomb_rem:.1f}s left, {total_util} team nades). "
+                        f"Preserve rifles along low-risk exit {' -> '.join(_dn(n) for n in highlighted_path)} to protect next-round economy."
+                    )
+                    recommended_steps = [
+                        f"1. Disengage silently toward {_dn(escape_goal)} avoiding enemy hunting lanes.",
+                        "2. Do not burn remaining utility unless cutting off exit hunters.",
+                        "3. Keep rifles alive to stabilize next round economy.",
                     ]
                 else:
-                    for nid, utype, lbl in (
-                        ("MARKET_WINDOW", "smoke", "SMOKE WINDOW"),
-                        ("MARKET_DOOR", "smoke", "SMOKE DOOR"),
-                        ("B_BENCH", "molotov", "MOLLY BENCH"),
-                    ):
-                        t_obj = self._make_utility_target(nid, utype, lbl, camera)
-                        if t_obj:
-                            utility_targets.append(t_obj)
+                    res = graph.a_star_path(lead_node, planted_site, use_risk_weights=True)
+                    highlighted_path = res["path"]
+                    arrows.extend(self._path_to_arrows(graph, highlighted_path, camera, "Retake Lane 1", ct_accent, 1, _origin_for(lead_node)))
+                    if sec_node != lead_node:
+                        sec_res = graph.a_star_path(sec_node, planted_site, use_risk_weights=True)
+                        arrows.extend(self._path_to_arrows(graph, sec_res["path"], camera, "Pinch Lane 2", go_accent, len(arrows) + 1, _origin_for(sec_node)))
+                    if site_chokes:
+                        self._add_gated_utility(graph, utility_targets, util_budget, site_chokes[0], "flash", f"FLASH {_dn(site_chokes[0])}", camera)
+                        self._add_gated_utility(graph, utility_targets, util_budget, planted_site, "smoke", "DEFUSE SMOKE", camera)
+                        if len(site_chokes) > 1:
+                            self._add_gated_utility(graph, utility_targets, util_budget, site_chokes[1], "molotov", f"CLEAR {_dn(site_chokes[1])}", camera)
+                    tactical_call = f"COORDINATED PINCH RETAKE ON {site_letter}"
+                    util_txt = f"{avail_util['smoke']}S/{avail_util['flash']}F/{avail_util['molotov']}M ready" if total_util > 0 else "dry retake (0 nades)"
+                    rationale = (
+                        f"{f_cnt}v{e_cnt} retake on {map_tag} {site_letter} Site ({bomb_rem:.1f}s left, {util_txt}). "
+                        f"Formation: {cluster_summary}. Risk-aware A* routes around enemy angles via {' -> '.join(_dn(n) for n in highlighted_path)}."
+                    )
                     recommended_steps = [
-                        f"1. Smoke MARKET_WINDOW and MARKET_DOOR before B_APARTMENTS exit.",
-                        f"2. Molotov B_BENCH and send main pack along {' -> '.join(highlighted_path)}.",
-                        "3. Apply SHORT_B pinch pressure to collapse B_SITE anchor angles.",
+                        f"1. Sync contact from {_dn(lead_node)} and {_dn(sec_node)} onto {site_letter} Site.",
+                        f"2. Path primary retake through {' -> '.join(_dn(n) for n in highlighted_path)} ({res['base_time_sec']:.1f}s).",
+                        "3. Clear deep post-plant cubbies with utility or trade pairs before tapping C4.",
                     ]
+            else:
+                hold_a = site_chokes[0] if site_chokes else planted_site
+                hold_b = site_chokes[1] if len(site_chokes) > 1 else planted_site
+                res = graph.a_star_path(lead_node, hold_a, use_risk_weights=True)
+                highlighted_path = res["path"]
+                arrows.extend(self._path_to_arrows(graph, highlighted_path, camera, "Crossfire 1", t_accent, 1, _origin_for(lead_node)))
+                if sec_node != lead_node and hold_b != hold_a:
+                    sec_res = graph.a_star_path(sec_node, hold_b, use_risk_weights=True)
+                    arrows.extend(self._path_to_arrows(graph, sec_res["path"], camera, "Crossfire 2", go_accent, len(arrows) + 1, _origin_for(sec_node)))
+                self._add_gated_utility(graph, utility_targets, util_budget, planted_site, "molotov", "DENY DEFUSE", camera)
+                self._add_gated_utility(graph, utility_targets, util_budget, hold_a, "smoke", f"DELAY {_dn(hold_a)}", camera)
 
+                if bomb_rem <= 15.0 or f_cnt <= 2:
+                    tactical_call = f"PLAY BOMB TIME - DENY DEFUSE ON {site_letter}"
+                    rationale = (
+                        f"{f_cnt}v{e_cnt} late post-plant on {map_tag} {site_letter} ({bomb_rem:.1f}s left). "
+                        f"Hide until defuse audio cue; burn remaining clock instead of taking dry 1v1 duels."
+                    )
+                else:
+                    tactical_call = f"POST-PLANT CROSSFIRE SETUP ON {site_letter}"
+                    rationale = (
+                        f"{f_cnt}v{e_cnt} post-plant on {map_tag} {site_letter} ({bomb_rem:.1f}s left, {cluster_summary}). "
+                        f"Anchor passive crossfire between {_dn(hold_a)} and {_dn(hold_b)} and save molotov for defuse tap."
+                    )
+                recommended_steps = [
+                    f"1. Hold passive trade angles from {_dn(hold_a)} and {_dn(hold_b)}.",
+                    f"2. Delay CT retake chokes ({active_smokes} smokes, {active_mollies} mollies active).",
+                    "3. Jiggle/molotov bomb only on confirmed defuse audio.",
+                ]
+
+        # ------------------------------------------------------------------
+        # BRANCH 3: DROPPED C4
+        # ------------------------------------------------------------------
+        elif bomb_state == "dropped":
+            bomb_node, _ = self._detect_bomb_node(graph, frame, a_id, b_id)
+            bomb_label = _dn(bomb_node)
+            b_neighbors = self._site_neighbors(graph, bomb_node)
+            if focus_side == "CT":
+                guard_a = b_neighbors[0] if b_neighbors else bomb_node
+                res = graph.a_star_path(lead_node, guard_a, use_risk_weights=True)
+                highlighted_path = res["path"]
+                arrows.extend(self._path_to_arrows(graph, highlighted_path, camera, "Lock C4", ct_accent, 1, _origin_for(lead_node)))
+                if len(b_neighbors) > 1 and sec_node != lead_node:
+                    sec_res = graph.a_star_path(sec_node, b_neighbors[1], use_risk_weights=True)
+                    arrows.extend(self._path_to_arrows(graph, sec_res["path"], camera, "Crossfire", go_accent, len(arrows) + 1, _origin_for(sec_node)))
+                self._add_gated_utility(graph, utility_targets, util_budget, bomb_node, "molotov", "DENY PICKUP", camera)
+                tactical_call = f"LOCK DOWN DROPPED C4 AT {bomb_label}"
                 rationale = (
-                    f"{len(friendlies)}v{len(enemies)} ({time_rem:.1f}s left). "
-                    f"Dijkstra risk score favors {target_site} (A={avg_a:.1f} vs B={avg_b:.1f}) "
-                    f"with {active_molotovs} active molotovs and {active_smokes} smokes. "
-                    f"Team geometry: {cluster_summary}."
-                )
-        else:
-            # CT-SIDE COACHING
-            if bomb_state == "planted":
-                planted_site = self._detect_planted_site(frame)
-                site_letter = "A" if planted_site == "A_SITE" else "B"
-
-                retake_routes: list[tuple[str, dict[str, Any]]] = []
-                for idx in range(min(3, len(friendly_nodes))):
-                    fn = friendly_nodes[idx]
-                    res = self.map_graph.a_star_path(fn, planted_site, use_risk_weights=True)
-                    if res["path"]:
-                        retake_routes.append((str(friendlies[idx].get("name", f"CT{idx + 1}")), res))
-
-                if retake_routes:
-                    highlighted_path = retake_routes[0][1]["path"]
-                    colors = ("#00E676", "#00E5FF", "#FFB300")
-                    step_cursor = 1
-                    for r_idx, (pname, res) in enumerate(retake_routes):
-                        seg_arrows = self._path_to_arrows(
-                            res["path"],
-                            camera,
-                            pname,
-                            colors[r_idx % len(colors)],
-                            step_cursor,
-                        )
-                        arrows.extend(seg_arrows)
-                        step_cursor += len(seg_arrows)
-
-                via_lane = (
-                    highlighted_path[1]
-                    if len(highlighted_path) >= 3
-                    else (highlighted_path[0] if highlighted_path else "JUNGLE")
-                )
-                tactical_call = f"SAFE {via_lane} RETAKE ON {site_letter}"
-
-                flash_node = planted_site
-                molly_node = "FIREBOX" if site_letter == "A" else "B_BENCH"
-                for nid, utype, lbl in (
-                    (flash_node, "flash", f"RETAKE FLASH {site_letter}"),
-                    (molly_node, "molotov", f"CLEAR {molly_node}"),
-                ):
-                    t_obj = self._make_utility_target(nid, utype, lbl, camera)
-                    if t_obj:
-                        utility_targets.append(t_obj)
-
-                rationale = (
-                    f"{len(friendlies)}v{len(enemies)} CT retake on {planted_site} ({time_rem:.1f}s remaining). "
-                    f"Risk-weighted A* avoids enemy-held chokepoints and {active_molotovs} active molotovs. "
-                    f"CT formation: {cluster_summary}."
+                    f"C4 dropped at {bomb_label} on {map_tag} ({f_cnt}v{e_cnt}, {time_rem:.1f}s left). "
+                    f"Collapse crossfires onto C4 sightlines and stop over-peeking far sites."
                 )
                 recommended_steps = [
-                    f"1. Group CT rotators before swinging {planted_site} via {' -> '.join(highlighted_path)}.",
-                    f"2. Clear {molly_node} with incendiary and pop-flash over {planted_site}.",
-                    "3. Establish defuse smoke cover while teammates hold trade spacing.",
+                    f"1. Collapse CT anchors into crossfire around {bomb_label}.",
+                    "2. Hold passive angles on the dropped bomb; force Ts into utility.",
+                    "3. Do not chase solo frags away from C4.",
                 ]
             else:
-                # Mid-round CT defense / anchor rotation
-                enemy_clusters = _sort_clusters_desc(
-                    self.map_graph.bfs_connected_clusters(enemy_nodes, max_hop_distance=2)
-                )
-                threat_node_id = enemy_clusters[0][0] if enemy_clusters else "TOP_MID"
-                threat_node = self.map_graph.nodes[threat_node_id]
-                a_node = self.map_graph.nodes["A_SITE"]
-                b_node = self.map_graph.nodes["B_SITE"]
-                da = math.hypot(threat_node.x - a_node.x, threat_node.y - a_node.y)
-                db = math.hypot(threat_node.x - b_node.x, threat_node.y - b_node.y)
-                defend_site = "A_SITE" if da <= db else "B_SITE"
-                site_letter = "A" if defend_site == "A_SITE" else "B"
-                anchor_goal = "JUNGLE" if site_letter == "A" else "MARKET_DOOR"
-
-                # Rotate the farthest friendly CT toward anchor_goal
-                rotator_idx = 0
-                max_dist = -1.0
-                goal_node = self.map_graph.nodes[anchor_goal]
-                for idx, player in enumerate(friendlies):
-                    d = math.hypot(
-                        float(player.get("x", 0.0)) - goal_node.x,
-                        float(player.get("y", 0.0)) - goal_node.y,
-                    )
-                    if d > max_dist:
-                        max_dist = d
-                        rotator_idx = idx
-
-                rot_start = friendly_nodes[rotator_idx]
-                rot_res = self.map_graph.a_star_path(rot_start, anchor_goal, use_risk_weights=True)
-                highlighted_path = rot_res["path"]
-                arrows.extend(
-                    self._path_to_arrows(
-                        highlighted_path,
-                        camera,
-                        str(friendlies[rotator_idx].get("name", "Rotator")),
-                        "#00E5FF",
-                        1,
-                    )
-                )
-
-                choke_smoke = "T_RAMP" if site_letter == "A" else "B_APARTMENTS"
-                choke_molly = "TETRIS" if site_letter == "A" else "B_VAN"
-                for nid, utype, lbl in (
-                    (choke_smoke, "smoke", f"SMOKE {choke_smoke}"),
-                    (choke_molly, "molotov", f"DELAY {choke_molly}"),
-                ):
-                    t_obj = self._make_utility_target(nid, utype, lbl, camera)
-                    if t_obj:
-                        utility_targets.append(t_obj)
-
-                tactical_call = f"REINFORCE {site_letter}-SITE VIA {anchor_goal}"
+                res = graph.a_star_path(lead_node, bomb_node, use_risk_weights=True)
+                highlighted_path = res["path"]
+                arrows.extend(self._path_to_arrows(graph, highlighted_path, camera, "Recover C4", t_accent, 1, _origin_for(lead_node)))
+                self._add_gated_utility(graph, utility_targets, util_budget, bomb_node, "smoke", "COVER C4", camera)
+                self._add_gated_utility(graph, utility_targets, util_budget, b_neighbors[0] if b_neighbors else bomb_node, "flash", "CLEAR C4", camera)
+                tactical_call = f"RECOVER DROPPED C4 AT {bomb_label}"
                 rationale = (
-                    f"Enemy core detected near {threat_node_id} ({len(enemies)} alive T). "
-                    f"CT formation: {cluster_summary}. Rotating off-site anchor safely along "
-                    f"{' -> '.join(highlighted_path)} ({rot_res['base_time_sec']:.1f}s)."
+                    f"Bomb down at {bomb_label} ({f_cnt}v{e_cnt}, {time_rem:.1f}s left). "
+                    f"Route safe A* recovery along {' -> '.join(_dn(n) for n in highlighted_path)} with trade support."
                 )
                 recommended_steps = [
-                    f"1. Re-smoke {choke_smoke} to stall enemy execute timing.",
-                    f"2. Shift rotator via {' -> '.join(highlighted_path)} to reinforce {anchor_goal}.",
-                    f"3. Keep flash support ready for crossfire around {defend_site}.",
+                    f"1. Smoke/flash {bomb_label} sightlines before touching C4.",
+                    f"2. Send 2-man trade pair via {' -> '.join(_dn(n) for n in highlighted_path)} ({res['base_time_sec']:.1f}s).",
+                    "3. Pivot straight to the quieter site once bomb is secured.",
                 ]
 
-        debug_data = self.map_graph.export_debug_overlay_payload(
-            highlighted_path=highlighted_path,
-            camera=camera,
-        )
+        # ------------------------------------------------------------------
+        # BRANCH 4: LATE-ROUND LOW CLOCK (< 28s, BOMB NOT PLANTED)
+        # ------------------------------------------------------------------
+        elif time_rem < 28.0:
+            cost_a, cost_b = self._site_dijkstra_costs(graph, friendly_nodes, a_id, b_id)
+            weak_site = a_id if cost_a <= cost_b else b_id
+            weak_letter = "A" if weak_site == a_id else "B"
+            if focus_side == "T":
+                res = graph.a_star_path(lead_node, weak_site, use_risk_weights=True)
+                highlighted_path = res["path"]
+                arrows.extend(self._path_to_arrows(graph, highlighted_path, camera, "Fast Hit", "#D94B4B", 1, _origin_for(lead_node)))
+                chokes = self._site_neighbors(graph, weak_site)
+                if chokes:
+                    self._add_gated_utility(graph, utility_targets, util_budget, chokes[0], "flash", "ENTRY FLASH", camera)
+                tactical_call = f"URGENT DIRECT HIT ON {weak_letter} ({time_rem:.0f}s LEFT)"
+                rationale = (
+                    f"Critical clock ({time_rem:.1f}s remaining, {f_cnt}v{e_cnt} on {map_tag}). "
+                    f"Zero time for defaults or fakes; commit immediately to {weak_letter} Site via "
+                    f"{' -> '.join(_dn(n) for n in highlighted_path)} ({res['base_time_sec']:.1f}s)."
+                )
+                recommended_steps = [
+                    f"1. Sprint directly into {weak_letter} Site with bomb carrier protected.",
+                    "2. Pop remaining flashes on entry; skip deep corner lurks.",
+                    "3. Plant immediately on first safe default spot.",
+                ]
+            else:
+                def_site = a_id if e_near_a >= e_near_b else b_id
+                def_letter = "A" if def_site == a_id else "B"
+                res = graph.a_star_path(lead_node, def_site, use_risk_weights=True)
+                highlighted_path = res["path"]
+                arrows.extend(self._path_to_arrows(graph, highlighted_path, camera, "Hold Site", ct_accent, 1, _origin_for(lead_node)))
+                chokes = self._site_neighbors(graph, def_site)
+                if chokes:
+                    self._add_gated_utility(graph, utility_targets, util_budget, chokes[0], "smoke", f"STALL {_dn(chokes[0])}", camera)
+                    self._add_gated_utility(graph, utility_targets, util_budget, chokes[0], "molotov", "BURN ENTRY", camera)
+                tactical_call = f"HOLD ANGLES - FORCE LATE EXEC ({time_rem:.0f}s LEFT)"
+                rationale = (
+                    f"Clock favors CT ({time_rem:.1f}s left, {f_cnt}v{e_cnt} on {map_tag}). "
+                    f"Hold site anchors around {def_letter} and stall choke entries with remaining smoke/incendiary."
+                )
+                recommended_steps = [
+                    "1. Zero aggressive dry peeks; let the round timer pressure Ts.",
+                    f"2. Drop stall utility on {def_letter} choke on first contact.",
+                    "3. Play anti-flash and trade tightly if Ts burst late.",
+                ]
+
+        # ------------------------------------------------------------------
+        # BRANCH 5: T-SIDE MID-ROUND / EXECUTE
+        # ------------------------------------------------------------------
+        elif focus_side == "T":
+            cost_a, cost_b = self._site_dijkstra_costs(graph, friendly_nodes, a_id, b_id)
+            if e_near_a >= 3 and e_near_b <= 1:
+                target_site, stacked_mode = b_id, True
+            elif e_near_b >= 3 and e_near_a <= 1:
+                target_site, stacked_mode = a_id, True
+            else:
+                target_site = a_id if cost_a <= cost_b else b_id
+                stacked_mode = False
+
+            site_letter = "A" if target_site == a_id else "B"
+            res = graph.a_star_path(lead_node, target_site, use_risk_weights=True)
+            highlighted_path = res["path"]
+            via_node = highlighted_path[len(highlighted_path) // 2] if len(highlighted_path) >= 3 else lead_node
+            chokes = self._site_neighbors(graph, target_site)
+
+            if f_cnt <= 2 and e_cnt >= 4:
+                arrows.extend(self._path_to_arrows(graph, highlighted_path, camera, "Lurk Pick", t_accent, 1, _origin_for(lead_node)))
+                self._add_gated_utility(graph, utility_targets, util_budget, via_node, "flash", f"PICK {_dn(via_node)}", camera)
+                tactical_call = f"ISOLATED PICK / FAKE PRESSURE TOWARD {site_letter}"
+                rationale = (
+                    f"Outnumbered {f_cnt}v{e_cnt} on {map_tag} ({time_rem:.1f}s left). "
+                    f"Avoid running into stacked site anchors; hunt an isolated opening pick via {_dn(via_node)}."
+                )
+                recommended_steps = [
+                    f"1. Probe {_dn(via_node)} silently to catch an over-aggressive CT.",
+                    "2. Fake noise opposite site before committing C4.",
+                    "3. Re-evaluate site entry only after equalizing numbers.",
+                ]
+            elif stacked_mode:
+                opp_letter = "A" if site_letter == "B" else "B"
+                arrows.extend(self._path_to_arrows(graph, highlighted_path, camera, "Fast Rotate", go_accent, 1, _origin_for(lead_node)))
+                if sec_node != lead_node:
+                    sec_res = graph.a_star_path(sec_node, target_site, use_risk_weights=True)
+                    arrows.extend(self._path_to_arrows(graph, sec_res["path"], camera, "Support", t_accent, len(arrows) + 1, _origin_for(sec_node)))
+                if chokes:
+                    self._add_gated_utility(graph, utility_targets, util_budget, chokes[0], "smoke", f"CUT {_dn(chokes[0])}", camera)
+                    self._add_gated_utility(graph, utility_targets, util_budget, target_site, "flash", f"FLASH {site_letter}", camera)
+                tactical_call = f"EXPLOIT WEAK {site_letter} SITE - ROTATE FAST"
+                rationale = (
+                    f"CTs heavily stacked {opp_letter} ({e_near_a} near A vs {e_near_b} near B on {map_tag}). "
+                    f"Pivot immediately to open {site_letter} Site via {' -> '.join(_dn(n) for n in highlighted_path)} ({res['base_time_sec']:.1f}s)."
+                )
+                recommended_steps = [
+                    f"1. Cut noise and rotate pack directly toward weak {site_letter} Site.",
+                    f"2. Smoke rotator choke {_dn(chokes[0]) if chokes else site_letter} before CTs arrive.",
+                    "3. Entry together to overwhelm the lone anchor.",
+                ]
+            elif len(clusters) >= 2:
+                arrows.extend(self._path_to_arrows(graph, highlighted_path, camera, "Main Pack", go_accent, 1, _origin_for(lead_node)))
+                pinch_goal = chokes[1] if len(chokes) > 1 else target_site
+                sec_res = graph.a_star_path(sec_node, pinch_goal, use_risk_weights=True)
+                arrows.extend(self._path_to_arrows(graph, sec_res["path"], camera, "Split Pinch", t_accent, len(arrows) + 1, _origin_for(sec_node)))
+                if chokes:
+                    self._add_gated_utility(graph, utility_targets, util_budget, chokes[0], "smoke", f"SMOKE {_dn(chokes[0])}", camera)
+                    self._add_gated_utility(graph, utility_targets, util_budget, target_site, "flash", f"FLASH {site_letter}", camera)
+                tactical_call = f"{site_letter}-SITE SPLIT EXECUTE VIA {_dn(via_node)}"
+                rationale = (
+                    f"{f_cnt}v{e_cnt} on {map_tag} ({cluster_summary}). Dijkstra favors {site_letter} "
+                    f"(A risk {cost_a:.1f} vs B risk {cost_b:.1f}). Sync primary push with secondary pinch at {_dn(pinch_goal)}."
+                )
+                recommended_steps = [
+                    f"1. Main pack advances {' -> '.join(_dn(n) for n in highlighted_path)} ({res['base_time_sec']:.1f}s).",
+                    f"2. Secondary cluster pinches through {_dn(pinch_goal)} to break anchor crossfires.",
+                    f"3. Utility status: {avail_util['smoke']}S / {avail_util['flash']}F / {avail_util['molotov']}M held.",
+                ]
+            else:
+                arrows.extend(self._path_to_arrows(graph, highlighted_path, camera, "Site Execute", go_accent, 1, _origin_for(lead_node)))
+                if total_util == 0:
+                    tactical_call = f"DRY {site_letter}-SITE EXEC - NO UTILITY"
+                    rationale = (
+                        f"Grouped {cluster_summary} on {map_tag} ({f_cnt}v{e_cnt}) with zero remaining utility. "
+                        f"Must trade aggressively on contact via {' -> '.join(_dn(n) for n in highlighted_path)}."
+                    )
+                    recommended_steps = [
+                        f"1. Dry-swing {site_letter} Site in tight 2-man trade pairs (0 team nades).",
+                        f"2. Commit along {' -> '.join(_dn(n) for n in highlighted_path)} ({res['base_time_sec']:.1f}s).",
+                        "3. Pre-aim primary anchor angles; do not hesitate in the choke.",
+                    ]
+                else:
+                    if chokes:
+                        self._add_gated_utility(graph, utility_targets, util_budget, chokes[0], "smoke", f"SMOKE {_dn(chokes[0])}", camera)
+                        if len(chokes) > 1:
+                            self._add_gated_utility(graph, utility_targets, util_budget, chokes[1], "molotov", f"CLEAR {_dn(chokes[1])}", camera)
+                    self._add_gated_utility(graph, utility_targets, util_budget, target_site, "flash", f"POP-FLASH {site_letter}", camera)
+                    tactical_call = f"FULL {site_letter}-SITE EXECUTE"
+                    rationale = (
+                        f"Grouped {cluster_summary} on {map_tag} ({f_cnt}v{e_cnt}) with "
+                        f"{avail_util['smoke']}S/{avail_util['flash']}F/{avail_util['molotov']}M ready. "
+                        f"Dijkstra favors {site_letter} (A risk {cost_a:.1f} vs B risk {cost_b:.1f})."
+                    )
+                    recommended_steps = [
+                        f"1. Layer smokes/molotovs on {site_letter} chokes before entry.",
+                        f"2. Burst site along {' -> '.join(_dn(n) for n in highlighted_path)} ({res['base_time_sec']:.1f}s).",
+                        "3. Throw site pop-flash for entry fragger and secure default plant.",
+                    ]
+
+        # ------------------------------------------------------------------
+        # BRANCH 6: CT-SIDE MID-ROUND / DEFENSE
+        # ------------------------------------------------------------------
+        else:
+            if e_near_a >= 3 or e_near_b >= 3:
+                threat_site = a_id if e_near_a >= e_near_b else b_id
+                t_letter = "A" if threat_site == a_id else "B"
+                t_nd = graph.nodes[threat_site]
+                far_nid = friendly_nodes[0]
+                far_dist = -1.0
+                for fn in friendly_nodes:
+                    ox, oy = _origin_for(fn)
+                    d = math.hypot(ox - t_nd.x, oy - t_nd.y)
+                    if d > far_dist:
+                        far_dist = d
+                        far_nid = fn
+                res = graph.a_star_path(far_nid, threat_site, use_risk_weights=True)
+                highlighted_path = res["path"]
+                arrows.extend(self._path_to_arrows(graph, highlighted_path, camera, "Early Rotate", ct_accent, 1, _origin_for(far_nid)))
+                chokes = self._site_neighbors(graph, threat_site)
+                if chokes:
+                    self._add_gated_utility(graph, utility_targets, util_budget, chokes[0], "smoke", f"RESMOKE {_dn(chokes[0])}", camera)
+                    self._add_gated_utility(graph, utility_targets, util_budget, chokes[0], "molotov", "STALL PUSH", camera)
+                tactical_call = f"EARLY ROTATE & REINFORCE {t_letter} SITE"
+                rationale = (
+                    f"Heavy T stack detected toward {t_letter} on {map_tag} ({e_near_a} near A, {e_near_b} near B). "
+                    f"Shift off-site rotator via {' -> '.join(_dn(n) for n in highlighted_path)} ({res['base_time_sec']:.1f}s) "
+                    f"while anchor stalls choke."
+                )
+                recommended_steps = [
+                    f"1. Re-smoke/molly {t_letter} entry choke to delay execute.",
+                    f"2. Rotate {_dn(far_nid)} anchor safely along {' -> '.join(_dn(n) for n in highlighted_path)}.",
+                    "3. Set up double crossfire on site before Ts break out.",
+                ]
+            elif f_cnt >= e_cnt + 2:
+                hold_site = a_id if e_near_a >= e_near_b else b_id
+                chokes = self._site_neighbors(graph, hold_site)
+                anchor_dst = chokes[0] if chokes else hold_site
+                res = graph.a_star_path(lead_node, anchor_dst, use_risk_weights=True)
+                highlighted_path = res["path"]
+                arrows.extend(self._path_to_arrows(graph, highlighted_path, camera, "Trade Anchor", go_accent, 1, _origin_for(lead_node)))
+                tactical_call = f"PLAY SAFE TRADE SETUPS - ZERO SOLO PEEKS ({f_cnt}v{e_cnt})"
+                rationale = (
+                    f"Commanding {f_cnt}v{e_cnt} CT man advantage on {map_tag} ({time_rem:.1f}s left). "
+                    f"Fall back into tradeable site crossfires around {_dn(anchor_dst)}; never give Ts free 1v1s."
+                )
+                recommended_steps = [
+                    "1. Pull forward players back into passive double-angle setups.",
+                    f"2. Anchor crossfire around {_dn(anchor_dst)} and maintain 2-man site coverage.",
+                    "3. Trade immediately on contact; do not hunt alone.",
+                ]
+            else:
+                ct_a = sum(1 for fp in friendlies if math.hypot(float(fp.get("x", 0.0)) - a_node.x, float(fp.get("y", 0.0)) - a_node.y) <= 1350.0)
+                ct_b = sum(1 for fp in friendlies if math.hypot(float(fp.get("x", 0.0)) - b_node.x, float(fp.get("y", 0.0)) - b_node.y) <= 1350.0)
+                gap_site = a_id if ct_a <= ct_b else b_id
+                gap_letter = "A" if gap_site == a_id else "B"
+                res = graph.a_star_path(lead_node, gap_site, use_risk_weights=True)
+                highlighted_path = res["path"]
+                arrows.extend(self._path_to_arrows(graph, highlighted_path, camera, "Info / Shift", ct_accent, 1, _origin_for(lead_node)))
+                chokes = self._site_neighbors(graph, gap_site)
+                if chokes:
+                    self._add_gated_utility(graph, utility_targets, util_budget, chokes[0], "flash", f"INFO {_dn(chokes[0])}", camera)
+                tactical_call = f"DISCIPLINED DEFAULT HOLD - WATCH {gap_letter} GAP"
+                rationale = (
+                    f"Balanced {f_cnt}v{e_cnt} mid-round on {map_tag} ({cluster_summary}). "
+                    f"CT coverage: {ct_a} near A, {ct_b} near B. Keep info utility ready around {gap_letter} "
+                    f"without over-committing rotators."
+                )
+                recommended_steps = [
+                    f"1. Maintain disciplined default with focus on lighter {gap_letter} coverage ({ct_a}A / {ct_b}B).",
+                    f"2. Use jump-spots or info flash near {_dn(chokes[0]) if chokes else gap_letter} to confirm T presence.",
+                    "3. Keep fast rotator centered between sites until C4 is spotted.",
+                ]
+
         return {
             "focus_side": focus_side,
             "tactical_call": tactical_call,
@@ -599,8 +863,27 @@ class MacroAICoachEngine:
             "highlighted_path": highlighted_path,
             "arrows": arrows,
             "utility_targets": utility_targets,
-            "debug_graph_data": debug_data,
+            "debug_graph_data": graph.export_debug_overlay_payload(highlighted_path=highlighted_path, camera=camera),
         }
+
+    @staticmethod
+    def _site_dijkstra_costs(
+        graph: MapGraph,
+        friendly_nodes: list[str],
+        a_id: str,
+        b_id: str,
+    ) -> tuple[float, float]:
+        """Compute average risk-weighted Dijkstra traversal cost to A_SITE and B_SITE."""
+        if not friendly_nodes:
+            return (0.0, 0.0)
+        tot_a = 0.0
+        tot_b = 0.0
+        for fn in friendly_nodes:
+            dists, _ = graph.dijkstra_shortest_paths(fn, use_risk_weights=True)
+            tot_a += dists.get(a_id, 99.0)
+            tot_b += dists.get(b_id, 99.0)
+        n = float(len(friendly_nodes))
+        return (tot_a / n, tot_b / n)
 
     def _analyze_geometric_fallback(
         self,
@@ -608,7 +891,7 @@ class MacroAICoachEngine:
         camera: Any,
         focus_side: str,
     ) -> dict[str, Any]:
-        """Dynamic geometric waypoint fallback for non-Mirage maps without a callout graph."""
+        """Minimal fallback only for unknown custom maps absent from map_callouts.json."""
         friendlies = [
             p for p in frame.get("players", [])
             if isinstance(p, dict) and p.get("is_alive", True) and str(p.get("side", "")).upper() == focus_side
@@ -617,73 +900,31 @@ class MacroAICoachEngine:
             p for p in frame.get("players", [])
             if isinstance(p, dict) and p.get("is_alive", True) and str(p.get("side", "")).upper() != focus_side
         ]
-
         arrows: list[dict[str, Any]] = []
-        utility_targets: list[dict[str, Any]] = []
-        map_label = str(getattr(camera, "display_name", "Map")).upper()
-
+        map_label = str(getattr(camera, "display_name", "Custom Map")).upper()
         if friendlies:
             fx = sum(float(p.get("x", 0.0)) for p in friendlies) / len(friendlies)
             fy = sum(float(p.get("y", 0.0)) for p in friendlies) / len(friendlies)
             f_px, f_py = _world_to_radar_safe(camera, fx, fy)
-
-            if enemies:
-                ex = sum(float(p.get("x", 0.0)) for p in enemies) / len(enemies)
-                ey = sum(float(p.get("y", 0.0)) for p in enemies) / len(enemies)
-                e_px, e_py = _world_to_radar_safe(camera, ex, ey)
-            else:
-                e_px, e_py = 512.0, 512.0
-
-            # Compute perpendicular flank target away from enemy centroid
-            dx = e_px - f_px
-            dy = e_py - f_py
-            dist = math.hypot(dx, dy)
-            if dist > 1.0:
-                mid_px = (f_px + e_px) * 0.5
-                mid_py = (f_py + e_py) * 0.5
-                flank_px = max(96.0, min(928.0, mid_px - (dy / dist) * 110.0))
-                flank_py = max(96.0, min(928.0, mid_py + (dx / dist) * 110.0))
-            else:
-                flank_px, flank_py = 512.0, 512.0
-
+            ex = sum(float(p.get("x", 0.0)) for p in enemies) / len(enemies) if enemies else fx + 400.0
+            ey = sum(float(p.get("y", 0.0)) for p in enemies) / len(enemies) if enemies else fy - 400.0
+            e_px, e_py = _world_to_radar_safe(camera, ex, ey)
             arrows.append(
                 {
-                    "from_px": round(f_px, 2),
-                    "from_py": round(f_py, 2),
-                    "to_px": round(flank_px, 2),
-                    "to_py": round(flank_py, 2),
-                    "label": f"{focus_side} Tactical Swing",
-                    "color": "#00E676" if focus_side == "T" else "#00E5FF",
-                    "step": 1,
+                    "from_px": round(f_px, 2), "from_py": round(f_py, 2),
+                    "to_px": round((f_px + e_px) * 0.5, 2), "to_py": round((f_py + e_py) * 0.5, 2),
+                    "label": f"{focus_side} Advance", "color": "#3BA56B", "step": 1,
                 }
             )
-            utility_targets.append(
-                {
-                    "px": round((f_px + e_px) * 0.5, 2),
-                    "py": round((f_py + e_py) * 0.5, 2),
-                    "type": "smoke",
-                    "label": "MID-LANE SMOKE",
-                    "color": "#E2E8F0",
-                }
-            )
-
         return {
             "focus_side": focus_side,
-            "tactical_call": f"{map_label} GEOMETRIC {focus_side} FLANK",
-            "rationale": (
-                f"Dynamic geometric fallback active for {map_label} "
-                f"({len(friendlies)}v{len(enemies)}). Recommending off-angle pressure "
-                f"with vision denial smoke between team centroids."
-            ),
-            "cluster_summary": f"{len(friendlies)} Alive {focus_side} Units (Geometric Mode)",
-            "recommended_steps": [
-                "1. Drop line-of-sight smoke between team centroids.",
-                "2. Coordinate trade spacing along the off-angle vector.",
-                "3. Maintain crossfire discipline on site entry.",
-            ],
+            "tactical_call": f"{map_label} {focus_side} TRADE ADVANCE ({len(friendlies)}v{len(enemies)})",
+            "rationale": f"Custom map without callout graph ({len(friendlies)}v{len(enemies)}).",
+            "cluster_summary": f"{len(friendlies)} Alive {focus_side} Units",
+            "recommended_steps": ["1. Group into tradeable 2-man pairs.", "2. Contest map control together."],
             "highlighted_path": [],
             "arrows": arrows,
-            "utility_targets": utility_targets,
+            "utility_targets": [],
             "debug_graph_data": {"nodes": [], "edges": [], "highlighted_path": []},
         }
 
@@ -1143,13 +1384,13 @@ if __name__ == "__main__":
     assert len(ct_plan["arrows"]) >= 1, "Expected CT-side retake arrows"
     assert len(ct_plan["highlighted_path"]) >= 2, "Expected valid A* retake path for CT-side"
 
-    # Also verify non-Mirage geometric fallback
+    # Verify non-Mirage maps also use full MapGraph A* coaching
     class _InfernoCam(_MockCamera):
         map_name = "de_inferno"
         display_name = "Inferno"
 
     inf_plan = coach.analyze_frame(frame_1, _InfernoCam(), focus_side="T")
-    assert len(inf_plan["arrows"]) == 1
+    assert len(inf_plan["arrows"]) >= 1 and len(inf_plan["highlighted_path"]) >= 2
 
     detected = scanner.scan_match([frame_1, frame_2], map_graph=graph)
     rule_codes = {m["rule_code"] for m in detected}

@@ -567,8 +567,9 @@ def make_vector_icon(kind: str, color: str = COLOR_TEXT, size: int = 16) -> QIco
 
 def _mono(size: int, bold: bool = False) -> QFont:
     """Return the monospace UI font used across every panel."""
+    from ui.fonts import make_mono_font
     weight = QFont.Weight.Bold if bold else QFont.Weight.Normal
-    return QFont("Consolas", size, weight)
+    return make_mono_font(size, weight)
 
 
 def _make_label(text: str, color: str, size: int, bold: bool = False) -> QLabel:
@@ -1267,6 +1268,7 @@ class PinInspectorDrawer(QWidget):
             icon_kind="sound",
             icon_color=COLOR_CYAN,
         )
+        self.btn_player_sound.setToolTip("Toggle 1100-Unit Audible Footstep Ring for Pinned Player")
         self.btn_player_sound.clicked.connect(self._toggle_pinned_sound)
         layout.addWidget(self.btn_player_sound)
 
@@ -1286,8 +1288,17 @@ class PinInspectorDrawer(QWidget):
             ("FIRST_20S", row_c),
             ("CLEAR", row_c),
         )
+        mode_tooltips = {
+            "T_PRESENCE": "Show Pinned Player T-Side Positional Heatmap",
+            "CT_PRESENCE": "Show Pinned Player CT-Side Positional Heatmap",
+            "UTILITY": "Show Pinned Player Utility Usage Heatmap",
+            "COMBAT": "Show Pinned Player Kill / Death Combat Heatmap",
+            "FIRST_20S": "Show Pinned Player First 20 Seconds Opening Heatmap",
+            "CLEAR": "Clear Active Personal Heatmap Overlay",
+        }
         for mode, row in mode_rows:
             btn = _make_button(mode)
+            btn.setToolTip(mode_tooltips.get(mode, f"Heatmap Mode: {mode}"))
             btn.clicked.connect(
                 lambda _checked=False, requested=mode: self._request_heatmap(requested)
             )
@@ -2413,11 +2424,11 @@ class TabScoreboard(QWidget):
         tbl.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         tbl.setStyleSheet(
             "QTableWidget { background-color: #0E1118; color: #EDF0F5; "
-            "border: 1px solid #242A36; border-radius: 5px; font-family: Consolas; font-size: 10px; }"
+            "border: 1px solid #242A36; border-radius: 5px; font-family: \"JetBrains Mono\", \"Cascadia Mono\", Consolas, monospace; font-size: 10px; }"
             "QTableWidget::item { padding: 2px 6px; border-bottom: 1px solid #171C26; }"
             "QTableWidget::item:selected { background-color: #1C273A; color: #EDF0F5; }"
             "QHeaderView::section { background-color: #12151C; color: #7C8799; "
-            f"border: none; border-bottom: 1px solid #242A36; padding: 4px 6px; font-family: Consolas; font-size: 9px; font-weight: bold; }}"
+            f"border: none; border-bottom: 1px solid #242A36; padding: 4px 6px; font-family: \"JetBrains Mono\", \"Cascadia Mono\", Consolas, monospace; font-size: 9px; font-weight: bold; }}"
         )
         hv = tbl.horizontalHeader()
         widths = (70, 0, 74, 44, 44, 44, 54, 58, 58)
@@ -2515,7 +2526,9 @@ class TabScoreboard(QWidget):
                     tags.append("C4")
                 status_txt = " ".join(tags) if tags else f"{hp}HP"
 
-            name_txt = _as_text(player.get("name"), "Unknown")
+            slot_num = _as_int(player.get("slot_num"), 0)
+            base_name = _as_text(player.get("name"), "Unknown")
+            name_txt = f"[{slot_num}] {base_name}" if slot_num > 0 else base_name
             if side == "T" and has_c4 and alive:
                 name_txt = f"{name_txt}  [C4]"
 
@@ -2866,6 +2879,12 @@ class KillfeedWidget(QFrame):
             self.hide()
             return
 
+        try:
+            from ui.weapon_icons import get_modifier_icon_pixmap, get_weapon_silhouette_pixmap
+        except Exception:
+            get_modifier_icon_pixmap = None
+            get_weapon_silhouette_pixmap = None
+
         for entry in entries:
             a_side = _as_text(entry.get("attacker_side"), "").upper()
             v_side = _as_text(entry.get("victim_side"), "").upper()
@@ -2875,7 +2894,7 @@ class KillfeedWidget(QFrame):
 
             pill = QFrame()
             pill.setStyleSheet(
-                "QFrame { background-color: rgba(15, 18, 25, 218); "
+                "QFrame { background-color: rgba(15, 18, 25, 222); "
                 f"border: 1px solid #2A3140; border-right: 3px solid {stripe}; border-radius: 5px; }}"
             )
             rl = QHBoxLayout(pill)
@@ -2888,47 +2907,39 @@ class KillfeedWidget(QFrame):
             assister_name = _as_text(entry.get("assister_name"), "")
             if assister_name:
                 rl.addWidget(_make_label("+", COLOR_MUTED, 8, True))
-                if bool(entry.get("assisted_flash", False)):
-                    fl_badge = _make_label("FLASH", "#E6D27A", 7, True)
-                    fl_badge.setStyleSheet(
-                        "background-color: rgba(230, 210, 122, 32); color: #E6D27A; "
-                        "border: 1px solid rgba(230, 210, 122, 95); border-radius: 3px; padding: 0px 3px;"
-                    )
-                    rl.addWidget(fl_badge)
+                if bool(entry.get("assisted_flash", False)) and get_modifier_icon_pixmap is not None:
+                    fl_lbl = QLabel()
+                    fl_lbl.setPixmap(get_modifier_icon_pixmap("assisted_flash", size=14, color_hex="#EDF0F5"))
+                    fl_lbl.setStyleSheet("background: transparent; border: none;")
+                    rl.addWidget(fl_lbl)
                 rl.addWidget(_make_label(assister_name, a_col, 8, False))
 
-            wpn_lbl = _make_label(_as_text(entry.get("weapon"), "WEAPON").upper(), "#C7D0DF", 8, True)
-            wpn_lbl.setStyleSheet(
-                "background-color: rgba(255, 255, 255, 14); color: #C7D0DF; "
-                "border: 1px solid #2A3140; border-radius: 3px; padding: 1px 5px;"
-            )
-            rl.addWidget(wpn_lbl)
+            weapon_raw = _as_text(entry.get("weapon"), "WEAPON")
+            if get_weapon_silhouette_pixmap is not None:
+                wpn_icon = QLabel()
+                wpn_icon.setPixmap(get_weapon_silhouette_pixmap(weapon_raw, height=16, color_hex="#EDF0F5"))
+                wpn_icon.setToolTip(weapon_raw.upper())
+                wpn_icon.setStyleSheet("background: transparent; border: none;")
+                rl.addWidget(wpn_icon)
+            else:
+                wpn_lbl = _make_label(weapon_raw.upper(), "#C7D0DF", 8, True)
+                wpn_lbl.setStyleSheet("background: transparent; border: none; color: #C7D0DF;")
+                rl.addWidget(wpn_lbl)
 
-            if bool(entry.get("headshot", False)):
-                hs_icon = QLabel()
-                hs_icon.setPixmap(make_vector_icon("headshot", COLOR_RED, 12).pixmap(12, 12))
-                hs_icon.setStyleSheet("background: transparent; border: none;")
-                rl.addWidget(hs_icon)
-                hs_lbl = _make_label("HS", COLOR_RED, 7, True)
-                hs_lbl.setStyleSheet(
-                    "background-color: rgba(217, 75, 75, 34); color: #D94B4B; "
-                    "border: 1px solid rgba(217, 75, 75, 110); border-radius: 3px; padding: 0px 3px;"
-                )
-                rl.addWidget(hs_lbl)
-
-            for flag_key, tag_txt in (
-                ("penetrated", "WB"),
-                ("thru_smoke", "SMK"),
-                ("noscope", "NS"),
-                ("attacker_blind", "BLIND"),
-            ):
-                if bool(entry.get(flag_key, False)):
-                    tag_lbl = _make_label(tag_txt, "#DCE2EC", 7, True)
-                    tag_lbl.setStyleSheet(
-                        "background-color: rgba(148, 158, 174, 28); color: #DCE2EC; "
-                        "border: 1px solid #364054; border-radius: 3px; padding: 0px 3px;"
-                    )
-                    rl.addWidget(tag_lbl)
+            if get_modifier_icon_pixmap is not None:
+                for flag_key, tip_txt, m_col in (
+                    ("attacker_blind", "Attacker Blind", "#EDF0F5"),
+                    ("noscope", "No-Scope", "#EDF0F5"),
+                    ("thru_smoke", "Through Smoke", "#EDF0F5"),
+                    ("penetrated", "Wallbang", "#EDF0F5"),
+                    ("headshot", "Headshot", "#EDF0F5"),
+                ):
+                    if bool(entry.get(flag_key, False)):
+                        m_lbl = QLabel()
+                        m_lbl.setPixmap(get_modifier_icon_pixmap(flag_key, size=14, color_hex=m_col))
+                        m_lbl.setToolTip(tip_txt)
+                        m_lbl.setStyleSheet("background: transparent; border: none;")
+                        rl.addWidget(m_lbl)
 
             victim_name = _as_text(entry.get("victim_name"), "Unknown")
             rl.addWidget(_make_label(victim_name, v_col, 9, True))

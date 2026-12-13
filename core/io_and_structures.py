@@ -72,7 +72,7 @@ def _preload_data_stack() -> None:
 
 _preload_data_stack()
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot  # noqa: E402
+from PySide6.QtCore import QObject, QRunnable, Qt, QThread, QThreadPool, Signal, Slot  # noqa: E402
 
 
 def _sort_dicts_by_key_asc(items: list[dict[str, Any]], key_name: str) -> list[dict[str, Any]]:
@@ -2899,19 +2899,33 @@ def _parse_ticks_single_pass(parser: Any, tick_list: list[int]) -> Any:
         return parser.parse_ticks(valid_props, ticks=tick_list)
 
 
-def _parse_demo_file(file_path: str, progress: Callable[[int, str], None]) -> dict[str, Any]:
+class _DemoIngestCancelled(Exception):
+    """Internal sentinel raised when a background DemoLoadWorker is cooperatively cancelled."""
+
+
+def _parse_demo_file(
+    file_path: str,
+    progress: Callable[[int, str], None],
+    is_cancelled: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
     """Parse a real CS2 .dem file into an HLTV-grade MatchPayloadDict using demoparser2."""
+    def _check_cancel() -> None:
+        if is_cancelled is not None and is_cancelled():
+            raise _DemoIngestCancelled()
+
     demo_parser_cls = _import_demoparser()
     if demo_parser_cls is None:
         raise DemoIngestError("demoparser2 is not installed. Run: pip install demoparser2")
 
     path = Path(file_path)
-    progress(5, f"Reading header: {path.name}")
+    _check_cancel()
+    progress(10, f"Reading map header: {path.name}...")
     try:
         parser = demo_parser_cls(str(path))
         header = parser.parse_header() or {}
     except Exception as exc:
         raise DemoIngestError(f"Could not read demo header: {exc}") from exc
+    _check_cancel()
 
     raw_map = _safe_str(_first_present(header, ("map_name", "map", "mapname"), ""), "")
     map_name = _normalize_map_name(raw_map)
@@ -3523,11 +3537,20 @@ def _parse_demo_file(file_path: str, progress: Callable[[int, str], None]) -> di
     round_order: list[int] = []
     samples: dict[str, list[dict[str, Any]]] = {}
 
+    # Assign stable CS2 spectator slot numbers (1..5 CT, 6..10 T) across all frames
+    slot_by_sid: dict[str, int] = {}
+    ct_slot_next = 1
+    t_slot_next = 6
+    extra_slot_next = 11
+
     total_ord_ticks = max(1, len(ordered_ticks))
     for t_idx, tick in enumerate(ordered_ticks):
-        if t_idx > 0 and t_idx % 2500 == 0:
+        if t_idx > 0 and t_idx % 600 == 0:
+            _check_cancel()
+            time.sleep(0.001)  # Release Python GIL briefly so main Qt GUI stays 60 FPS responsive
+        if t_idx > 0 and t_idx % 2000 == 0:
             pct = 68 + int(20 * (t_idx / total_ord_ticks))
-            progress(min(88, pct), f"Assembling frames ({t_idx}/{total_ord_ticks})")
+            progress(min(88, pct), f"Building replay index ({t_idx}/{total_ord_ticks})...")
         row_indices = rows_by_tick[tick]
         while hurt_dmg_ptr < len(hurt_dmg_events) and hurt_dmg_events[hurt_dmg_ptr]["tick"] <= tick:
             hd = hurt_dmg_events[hurt_dmg_ptr]
@@ -3553,6 +3576,18 @@ def _parse_demo_file(file_path: str, progress: Callable[[int, str], None]) -> di
             known_sides[sid] = side
             p_name = _safe_str(c_name[r_i], "") or known_names.get(sid, f"Player_{sid[-4:]}")
             known_names[sid] = p_name
+            slot_num = slot_by_sid.get(sid)
+            if slot_num is None:
+                if side == "CT" and ct_slot_next <= 5:
+                    slot_num = ct_slot_next
+                    ct_slot_next += 1
+                elif side == "T" and t_slot_next <= 10:
+                    slot_num = t_slot_next
+                    t_slot_next += 1
+                else:
+                    slot_num = extra_slot_next
+                    extra_slot_next += 1
+                slot_by_sid[sid] = slot_num
 
             rp = _safe_int(c_rounds[r_i], round_played)
             if rp > round_played:
@@ -3589,6 +3624,7 @@ def _parse_demo_file(file_path: str, progress: Callable[[int, str], None]) -> di
             players.append(
                 {
                     "steam_id": sid,
+                    "slot_num": int(slot_num),
                     "name": p_name,
                     "side": side,
                     "x": round(wx, 1),
@@ -3689,11 +3725,18 @@ def _parse_demo_file(file_path: str, progress: Callable[[int, str], None]) -> di
             for p in players:
                 p["has_c4"] = False
 
-        if tick_bomb_planted_flag and cur_bomb_state == "carried":
+        freeze_tick = freeze_by_round.get(round_num, tick)
+        # Clear stale post-round planted flag once the new round's freeze time starts
+        if cur_bomb_state == "planted" and (not tick_bomb_planted_flag) and cur_bomb_planted_tick is not None:
+            if cur_bomb_planted_tick < freeze_tick:
+                cur_bomb_state = "carried"
+                cur_bomb_planted_tick = None
+                cur_defuse_start_tick = None
+
+        if tick_bomb_planted_flag and cur_bomb_state == "carried" and tick >= freeze_tick:
             cur_bomb_state = "planted"
             cur_bomb_planted_tick = cur_bomb_planted_tick or tick
 
-        freeze_tick = freeze_by_round.get(round_num, tick)
         bomb_time_left = 0.0
         if cur_bomb_state == "planted" and cur_bomb_planted_tick is not None:
             bomb_time_left = _clamp(40.0 - (tick - cur_bomb_planted_tick) / tickrate, 0.0, 40.0)
@@ -4498,20 +4541,23 @@ def export_match_meta(
 def _ingest_file(
     file_path: str,
     progress: Callable[[int, str], None],
+    is_cancelled: Callable[[], bool] | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Ingest any supported file, returning (payload, source label)."""
     path = _validate_input_path(file_path)
     suffix = path.suffix.lower()
     if suffix == ".json":
-        progress(40, "Reading JSON payload")
+        progress(40, "Reading JSON payload...")
         return _load_json_payload(path), "json"
     if suffix == ".csv":
-        progress(40, "Reconstructing frames from CSV")
+        progress(40, "Reconstructing frames from CSV...")
         return _load_csv_payload(path), "csv"
 
     try:
-        payload = _parse_demo_file(str(path), progress)
+        payload = _parse_demo_file(str(path), progress, is_cancelled=is_cancelled)
         return payload, "demoparser2"
+    except _DemoIngestCancelled:
+        raise
     except DemoIngestError:
         traceback.print_exc()
         raise
@@ -4521,41 +4567,48 @@ def _ingest_file(
 
 
 # ---------------------------------------------------------------------------
-# Section 7: worker thread and DemoIngestService
+# Section 7: background QThread DemoLoadWorker and DemoIngestService
 # ---------------------------------------------------------------------------
 
 
 class WorkerSignals(QObject):
-    """Qt signals owned by DemoParseWorker."""
+    """Qt signals exposed by DemoLoadWorker for compatibility."""
 
     sig_progress = Signal(int, str)
     sig_finished = Signal(dict)
     sig_error = Signal(str)
 
 
-class DemoParseWorker(QRunnable):
-    """Background worker that ingests one demo, JSON or CSV file."""
+class DemoLoadWorker(QThread):
+    """Dedicated background QThread that parses a demo without ever blocking the GUI."""
+
+    sig_progress = Signal(int, str)
+    sig_finished = Signal(dict)
+    sig_error = Signal(str)
 
     def __init__(
         self,
         file_path: str,
         service_ref: weakref.ReferenceType["DemoIngestService"] | None = None,
+        parent: QObject | None = None,
     ) -> None:
-        super().__init__()
-        self.signals = WorkerSignals()
+        super().__init__(parent)
         self._file_path = str(file_path)
         self._service_ref = service_ref
-        self._cancelled = False
-        self.setAutoDelete(True)
+        self._cancelled = threading.Event()
+        self.signals = self  # Backward-compatible attribute alias
 
     def cancel(self) -> None:
-        """Mark this worker cancelled so completion signals are suppressed."""
-        self._cancelled = True
+        """Request cooperative cancellation and suppress all future signals."""
+        self._cancelled.set()
+
+    def is_cancelled(self) -> bool:
+        return self._cancelled.is_set()
 
     def run(self) -> None:
-        """Execute the ingest; never raises, always ends in a signal."""
+        """Execute 100% of parsing, grenade tracking, kill & stat aggregation off the GUI thread."""
         try:
-            if self._cancelled:
+            if self._cancelled.is_set():
                 return
             service = self._service_ref() if self._service_ref is not None else None
             cache_key = ""
@@ -4566,37 +4619,46 @@ class DemoParseWorker(QRunnable):
                 except Exception:
                     cached = None
                 if cached is not None:
-                    if self._cancelled:
+                    if self._cancelled.is_set():
                         return
-                    self.signals.sig_progress.emit(100, "Loaded cached payload")
+                    self.sig_progress.emit(100, "Loaded cached replay")
                     service.note_source("cache")
-                    self.signals.sig_finished.emit(cached)
+                    self.sig_finished.emit(cached)
                     return
 
             def on_progress(percentage: int, message: str) -> None:
-                if not self._cancelled:
-                    self.signals.sig_progress.emit(int(percentage), str(message))
+                if not self._cancelled.is_set():
+                    self.sig_progress.emit(int(percentage), str(message))
 
-            payload, source = _ingest_file(self._file_path, on_progress)
-            if self._cancelled:
+            payload, source = _ingest_file(
+                self._file_path,
+                on_progress,
+                is_cancelled=self.is_cancelled,
+            )
+            if self._cancelled.is_set():
                 return
             if service is not None and cache_key and self._file_path.lower().endswith(".dem"):
                 with contextlib.suppress(Exception):
                     service.store_payload(payload, cache_key)
             if service is not None:
                 service.note_source(source)
-            self.signals.sig_progress.emit(100, "Demo ready")
-            self.signals.sig_finished.emit(payload)
+            self.sig_progress.emit(100, "Ready")
+            self.sig_finished.emit(payload)
+        except _DemoIngestCancelled:
+            return
         except Exception as exc:
             traceback.print_exc()
-            if self._cancelled:
+            if self._cancelled.is_set():
                 return
             message = _truncate_message(str(exc) or exc.__class__.__name__)
-            self.signals.sig_error.emit(f"Demo ingest failed: {message}")
+            self.sig_error.emit(f"Demo ingest failed: {message}")
+
+
+DemoParseWorker = DemoLoadWorker
 
 
 class DemoIngestService(QObject):
-    """Owns demo ingestion, the versioned disk cache and the LRU memory cache."""
+    """Owns background QThread demo ingestion, fast fingerprinting, and LRU cache."""
 
     sig_progress = Signal(int, str)
     sig_loaded = Signal(dict)
@@ -4611,18 +4673,25 @@ class DemoIngestService(QObject):
         self._cache: LRUCache = cache if cache is not None else LRUCache()
         self._lock = threading.RLock()
         self._thread_pool = QThreadPool.globalInstance()
-        self._active_workers: list[DemoParseWorker] = []
+        self._active_workers: list[DemoLoadWorker] = []
+        self._retired_workers: list[DemoLoadWorker] = []
         self._last_source: str = ""
 
     # -- cache -----------------------------------------------------------
 
     def cache_key_for(self, file_path: str | os.PathLike[str]) -> str:
-        """Return the versioned SHA-256 cache key for a file."""
+        """Return fast SHA-256 fingerprint using metadata + head/tail chunks (zero full-file stall)."""
         path = Path(file_path).resolve()
         stat = path.stat()
-        digest = _sha256_file(path)
-        material = f"{SCHEMA_VERSION}|v2_hltv_flight|{stat.st_size}|{digest}".encode("utf-8")
-        return hashlib.sha256(material).hexdigest()
+        hasher = hashlib.sha256()
+        hasher.update(f"{SCHEMA_VERSION}|v3_slots_kills|{stat.st_size}|{stat.st_mtime_ns}".encode("utf-8"))
+        chunk_sz = 262144
+        with path.open("rb") as handle:
+            hasher.update(handle.read(chunk_sz))
+            if stat.st_size > chunk_sz:
+                handle.seek(max(0, stat.st_size - chunk_sz))
+                hasher.update(handle.read(chunk_sz))
+        return hasher.hexdigest()
 
     def cached_payload_for_key(self, cache_key: str) -> dict[str, Any] | None:
         """Return a cached payload by key, loading and validating from disk."""
@@ -4748,14 +4817,36 @@ class DemoIngestService(QObject):
         self._last_source = str(source)
 
     def cancel_active_workers(self) -> None:
-        """Cancel all running parse workers so stale demo payloads are never emitted."""
+        """Cancel and detach all running QThread workers so stale loads never emit."""
         with self._lock:
-            for worker in self._active_workers:
-                worker.cancel()
+            workers = list(self._active_workers)
             self._active_workers.clear()
+        for worker in workers:
+            worker.cancel()
+            with contextlib.suppress(Exception):
+                worker.sig_progress.disconnect(self._on_worker_progress)
+            with contextlib.suppress(Exception):
+                worker.sig_finished.disconnect(self._on_worker_finished)
+            with contextlib.suppress(Exception):
+                worker.sig_error.disconnect(self._on_worker_error)
+            # Keep thread object referenced until finished so Qt never aborts a running QThread
+            with self._lock:
+                self._retired_workers.append(worker)
+            worker.finished.connect(lambda w=worker: self._cleanup_retired_worker(w))
+
+    def _cleanup_retired_worker(self, worker: DemoLoadWorker) -> None:
+        with self._lock:
+            if worker in self._retired_workers:
+                self._retired_workers.remove(worker)
+        with contextlib.suppress(Exception):
+            worker.deleteLater()
+
+    def is_loading(self) -> bool:
+        with self._lock:
+            return len(self._active_workers) > 0
 
     def start_ingest(self, file_path: str) -> None:
-        """Start an asynchronous ingest on the global QThreadPool."""
+        """Start a true non-blocking background QThread ingest."""
         try:
             path = _validate_input_path(file_path)
         except DemoIngestError as exc:
@@ -4764,16 +4855,17 @@ class DemoIngestService(QObject):
         absolute = str(path)
         with self._lock:
             for worker in self._active_workers:
-                if worker._file_path == absolute:
+                if worker._file_path == absolute and not worker.is_cancelled():
                     _warn(f"Ingest already running for {path.name}.")
                     return
-        worker = DemoParseWorker(absolute, weakref.ref(self))
-        worker.signals.sig_progress.connect(self._on_worker_progress)
-        worker.signals.sig_finished.connect(self._on_worker_finished)
-        worker.signals.sig_error.connect(self._on_worker_error)
+        worker = DemoLoadWorker(absolute, weakref.ref(self))
+        worker.sig_progress.connect(self._on_worker_progress, Qt.ConnectionType.QueuedConnection)
+        worker.sig_finished.connect(self._on_worker_finished, Qt.ConnectionType.QueuedConnection)
+        worker.sig_error.connect(self._on_worker_error, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(lambda w=worker: self._cleanup_retired_worker(w))
         with self._lock:
             self._active_workers.append(worker)
-        self._thread_pool.start(worker)
+        worker.start()
 
     def load_demo_sync(self, file_path: str) -> dict[str, Any] | None:
         """Synchronously ingest a file and emit sig_demo_loaded; never raises."""
@@ -4840,12 +4932,18 @@ class DemoIngestService(QObject):
 
     @Slot(int, str)
     def _on_worker_progress(self, percentage: int, message: str) -> None:
-        """Forward worker progress to UI listeners."""
+        """Forward worker progress to UI listeners unless cancelled."""
+        sender = self.sender()
+        if isinstance(sender, DemoLoadWorker) and sender.is_cancelled():
+            return
         self.sig_progress.emit(int(percentage), str(message))
 
     @Slot(dict)
     def _on_worker_finished(self, payload: dict) -> None:
-        """Handle worker success: drop the reference and broadcast."""
+        """Handle worker success: drop the reference and broadcast unless cancelled."""
+        sender = self.sender()
+        if isinstance(sender, DemoLoadWorker) and sender.is_cancelled():
+            return
         self._drop_sender_worker()
         if isinstance(payload, dict):
             self._finish_payload(payload, self._last_source or "worker")
@@ -4853,6 +4951,9 @@ class DemoIngestService(QObject):
     @Slot(str)
     def _on_worker_error(self, message: str) -> None:
         """Handle worker failure without raising into the Qt event loop."""
+        sender = self.sender()
+        if isinstance(sender, DemoLoadWorker) and sender.is_cancelled():
+            return
         self._drop_sender_worker()
         self._fail(str(message))
 
@@ -4861,7 +4962,7 @@ class DemoIngestService(QObject):
         sender = self.sender()
         with self._lock:
             for worker in list(self._active_workers):
-                if sender is not None and worker.signals is sender:
+                if sender is not None and (worker is sender or worker.signals is sender):
                     self._active_workers.remove(worker)
                     return
             if self._active_workers:

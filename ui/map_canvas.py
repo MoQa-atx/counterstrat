@@ -41,6 +41,7 @@ if __package__ is None or __package__ == "":
         sys.path.insert(0, str(_ROOT_DIR))
 
 from core.event_bus import EventBus
+from ui.fonts import make_mono_font, make_ui_font
 
 
 _DEFAULT_MAPS_CONFIG: dict[str, dict[str, Any]] = {
@@ -251,7 +252,7 @@ class BlueprintFallbackLayer(BaseRenderLayer):
         painter.drawPath(bracket_path)
 
         # Coordinate axis labels at major ticks
-        axis_font = QFont("Consolas", 8)
+        axis_font = make_mono_font(8)
         painter.setFont(axis_font)
         painter.setPen(QColor("#4B5566"))
         for tick_idx in range(0, 5):
@@ -263,7 +264,7 @@ class BlueprintFallbackLayer(BaseRenderLayer):
                 painter.drawText(QPointF(x0 + 5.0, ly - 4.0), str(coord_val))
 
         # Subtle map name watermark in bottom-right corner of the 1024x1024 frame
-        watermark_font = QFont("Segoe UI", 18, QFont.Weight.Bold)
+        watermark_font = make_ui_font(18, QFont.Weight.Bold)
         painter.setFont(watermark_font)
         painter.setPen(QColor(139, 158, 181, 45))
         watermark_text = f"{camera.display_name.upper()} // {camera.map_name.upper()}"
@@ -763,7 +764,7 @@ class MapCanvas(QWidget):
         accent = QColor("#FFB300") if side == "T" else QColor("#00E5FF")
 
         label_text = f"{name} | {hp} HP | {weapon}"
-        font = QFont("Consolas", 9, QFont.Weight.DemiBold)
+        font = make_mono_font(9, QFont.Weight.DemiBold)
         painter.setFont(font)
         metrics = QFontMetrics(font)
         text_w = metrics.horizontalAdvance(label_text)
@@ -841,8 +842,8 @@ class MapCanvas(QWidget):
         painter.drawRoundedRect(ct_bar, 1.8, 1.8)
 
         # T label and bold score
-        side_font = QFont("Segoe UI", 9, QFont.Weight.DemiBold)
-        score_font = QFont("Consolas", 15, QFont.Weight.Bold)
+        side_font = make_ui_font(9, QFont.Weight.DemiBold)
+        score_font = make_mono_font(15, QFont.Weight.Bold)
         painter.setFont(side_font)
         painter.setPen(QColor("#D49B38"))
         painter.drawText(
@@ -883,7 +884,7 @@ class MapCanvas(QWidget):
         )
 
         # Center round clock / bomb timer and round + map tag
-        clock_font = QFont("Consolas", 12, QFont.Weight.Bold)
+        clock_font = make_mono_font(12, QFont.Weight.Bold)
         painter.setFont(clock_font)
         if bomb_state == "planted":
             flash_alpha = 190 + int(65 * math.sin(time.monotonic() * 7.0))
@@ -896,7 +897,7 @@ class MapCanvas(QWidget):
             clock_text,
         )
 
-        round_font = QFont("Consolas", 8, QFont.Weight.DemiBold)
+        round_font = make_mono_font(8, QFont.Weight.DemiBold)
         painter.setFont(round_font)
         painter.setPen(QColor("#949EAE"))
         map_tag = self.camera.display_name.upper()
@@ -921,7 +922,7 @@ class MapCanvas(QWidget):
             badge_h = 22.0
             badge_gap = 8.0
             badge_widths: list[float] = []
-            badge_font = QFont("Consolas", 8, QFont.Weight.Bold)
+            badge_font = make_mono_font(8, QFont.Weight.Bold)
             painter.setFont(badge_font)
             b_metrics = QFontMetrics(badge_font)
             for _, text in sub_badges:
@@ -1013,7 +1014,7 @@ class MapCanvas(QWidget):
         if self.camera.has_z_split:
             telemetry_text = f"{telemetry_text} | [F] Floor"
 
-        font = QFont("Consolas", 8)
+        font = make_mono_font(8)
         painter.setFont(font)
         metrics = QFontMetrics(font)
         text_w = metrics.horizontalAdvance(telemetry_text)
