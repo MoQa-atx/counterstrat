@@ -2753,8 +2753,14 @@ class KillfeedWidget(QFrame):
         current_round: int,
         all_kills: list[dict[str, Any]],
         tick_rate: float = 64.0,
+        round_start_ticks: list[int] | None = None,
     ) -> list[dict[str, Any]]:
-        """Deterministically compute and render active kills for (current_tick, current_round)."""
+        """Deterministically compute and render active kills for (current_tick, current_round).
+
+        Handles simultaneous same-tick kills (collaterals, HE/C4 multi-kills) by advancing
+        to the true rightmost upper bound <= current_tick and filtering cleanly by
+        active_round_start_tick so post-round exit frags are preserved while new rounds clear instantly.
+        """
         if not all_kills:
             if self._active_entries:
                 self._active_entries = []
@@ -2770,12 +2776,23 @@ class KillfeedWidget(QFrame):
             return []
 
         window_ticks = int(round(6.0 * max(1.0, float(tick_rate))))
-        min_tick = int(current_tick) - window_ticks
         max_tick = int(current_tick)
+        min_tick = max_tick - window_ticks
 
-        # Binary search to locate current_tick neighborhood in O(log K)
+        # Determine active round start tick (latest round_start_tick <= current_tick)
+        active_round_start = 0
+        has_round_starts = isinstance(round_start_ticks, list) and len(round_start_ticks) > 0
+        if has_round_starts:
+            r_idx = _binary_search_index(round_start_ticks, max_tick)
+            while r_idx + 1 < len(round_start_ticks) and int(round_start_ticks[r_idx + 1]) <= max_tick:
+                r_idx += 1
+            while r_idx >= 0 and int(round_start_ticks[r_idx]) > max_tick:
+                r_idx -= 1
+            if r_idx >= 0:
+                active_round_start = int(round_start_ticks[r_idx])
+
+        # Binary search + advance rightward to true rightmost upper bound for duplicate ticks
         pivot = _binary_search_index(self._kill_ticks, max_tick)
-        # Advance pivot rightward while duplicate/equal ticks <= max_tick
         end_idx = pivot
         total_k = len(all_kills)
         while end_idx + 1 < total_k and self._kill_ticks[end_idx + 1] <= max_tick:
@@ -2783,18 +2800,21 @@ class KillfeedWidget(QFrame):
         while end_idx >= 0 and self._kill_ticks[end_idx] > max_tick:
             end_idx -= 1
 
+        effective_min = max(min_tick, active_round_start) if has_round_starts else min_tick
         matched: list[dict[str, Any]] = []
         idx = end_idx
         cur_r = int(current_round)
-        while idx >= 0 and self._kill_ticks[idx] >= min_tick:
+        while idx >= 0 and self._kill_ticks[idx] >= effective_min:
             rec = all_kills[idx]
             if isinstance(rec, dict):
-                rec_r = _as_int(rec.get("round_num"), -1)
-                # Keep same-round kills and post-round transition exit frags within the 6s tick window
-                if cur_r <= 0 or rec_r <= 0 or rec_r == cur_r or abs(rec_r - cur_r) <= 1:
+                if has_round_starts:
                     matched.append(rec)
-                    if len(matched) >= self._max_rows:
-                        break
+                else:
+                    rec_r = _as_int(rec.get("round_num"), -1)
+                    if cur_r <= 0 or rec_r <= 0 or rec_r == cur_r or abs(rec_r - cur_r) <= 1:
+                        matched.append(rec)
+                if len(matched) >= self._max_rows:
+                    break
             idx -= 1
 
         # Reverse so chronological order runs top-to-bottom (oldest at top, newest at bottom)
@@ -2803,17 +2823,21 @@ class KillfeedWidget(QFrame):
 
         sig = tuple(
             (
-                _as_int(k.get("tick"), 0),
-                _as_text(k.get("attacker_name"), ""),
-                _as_text(k.get("victim_name"), ""),
-                _as_text(k.get("weapon"), ""),
+                rec.get("kill_id") if rec.get("kill_id") is not None else (
+                    _as_int(rec.get("tick"), 0),
+                    _as_text(rec.get("attacker_name"), ""),
+                    _as_text(rec.get("victim_name"), ""),
+                    _as_text(rec.get("weapon"), ""),
+                )
             )
-            for k in matched
+            for rec in matched
         )
         if sig != self._rendered_signature:
             self._rendered_signature = sig
             self._rebuild_rows(matched)
         elif matched and not self.isVisible():
+            self._layout.invalidate()
+            self._layout.activate()
             self.adjustSize()
             self.reposition_top_right()
             self.show()

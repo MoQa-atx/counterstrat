@@ -1215,11 +1215,13 @@ class InteractiveTacticBoardWidget(QWidget):
         self,
         bridge: SafeModuleBridge,
         on_back_to_menu: Callable[[], None],
+        on_back_to_replay: Callable[[], None] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.bridge = bridge
         self._on_back_to_menu = on_back_to_menu
+        self._on_back_to_replay = on_back_to_replay
         self.bus = EventBus.instance()
 
         self.active_tool: str = "SELECT"
@@ -1295,10 +1297,18 @@ class InteractiveTacticBoardWidget(QWidget):
         tb.setSpacing(6)
 
         self.btn_back = QPushButton("Menu")
-        self.btn_back.setIcon(make_vector_icon("home", size=16))
+        self.btn_back.setIcon(make_vector_icon("home", size=18))
         self.btn_back.setToolTip("Return to Main Menu (Ctrl+W)")
         self.btn_back.clicked.connect(self._handle_back)
         tb.addWidget(self.btn_back)
+
+        self.btn_back_to_replay = QPushButton("Back to Replay")
+        self.btn_back_to_replay.setObjectName("PrimaryBtn")
+        self.btn_back_to_replay.setIcon(make_vector_icon("step_back", size=18))
+        self.btn_back_to_replay.setToolTip("Return to Active Demo Replay (Alt+Left)")
+        self.btn_back_to_replay.clicked.connect(self._handle_back_to_replay)
+        self.btn_back_to_replay.hide()
+        tb.addWidget(self.btn_back_to_replay)
 
         self.combo_map = QComboBox()
         for map_key, display in _COMPETITIVE_MAPS:
@@ -2005,6 +2015,15 @@ class InteractiveTacticBoardWidget(QWidget):
         self.stop_playback()
         self._on_back_to_menu()
 
+    def _handle_back_to_replay(self) -> None:
+        self.stop_playback()
+        if self._on_back_to_replay is not None:
+            self._on_back_to_replay()
+
+    def set_replay_return_available(self, available: bool) -> None:
+        self.btn_back_to_replay.setVisible(bool(available))
+        self.btn_back_to_replay.setEnabled(bool(available))
+
     def _sync_canvas(self) -> None:
         """Sync unified objects (players + overlays) to Tactic MapCanvas."""
         objs = self.active_objects()
@@ -2465,6 +2484,7 @@ class CounterStratWindow(QMainWindow):
         self.frames: list[dict[str, Any]] = []
         self.sorted_ticks: list[int] = []
         self.match_kills: list[dict[str, Any]] = []
+        self.round_start_ticks: list[int] = []
         self._tick_rate: float = 64.0
         self._last_econ_round: int = -1
         self._tab_press_ts: float = 0.0
@@ -2497,8 +2517,10 @@ class CounterStratWindow(QMainWindow):
         self.tactic_screen = InteractiveTacticBoardWidget(
             bridge=self.bridge,
             on_back_to_menu=self.return_to_main_menu,
+            on_back_to_replay=self.return_to_replay,
             parent=self,
         )
+        self._replay_return_state: dict[str, Any] | None = None
 
         self.stack.addWidget(self.menu_screen)     # 0
         self.stack.addWidget(self.replay_screen)   # 1
@@ -3129,7 +3151,7 @@ class CounterStratWindow(QMainWindow):
         self.killfeed_widget: Any = None
         if killfeed_cls is not None:
             with contextlib.suppress(Exception):
-                self.killfeed_widget = killfeed_cls(parent=self.map_canvas, max_rows=5, auto_expire_sec=5.5)
+                self.killfeed_widget = killfeed_cls(parent=self.map_canvas, max_rows=8, auto_expire_sec=6.0)
                 self.map_canvas.installEventFilter(self)
 
         # Subtle freeze-time economy summary pill (bottom-center of MapCanvas during freeze time)
@@ -3298,6 +3320,10 @@ class CounterStratWindow(QMainWindow):
 
             # Screen 2: Tactic Board Shortcuts
             elif screen_idx == self.SCREEN_TACTIC_BOARD:
+                if bool(mods & Qt.KeyboardModifier.AltModifier) and key == Qt.Key.Key_Left:
+                    if self.current_match is not None and self.frames:
+                        self.return_to_replay()
+                        return True
                 if ctrl and shift and key == Qt.Key.Key_Z:
                     self.tactic_screen.redo_action()
                     return True
@@ -3723,14 +3749,53 @@ class CounterStratWindow(QMainWindow):
             self.toggle_playback()
         if self.scoreboard_modal is not None and self.scoreboard_modal.isVisible():
             self.scoreboard_modal.close_modal()
+        self.tactic_screen.set_replay_return_available(self.current_match is not None and bool(self.frames))
         self.tactic_screen.load_map(map_name, seed_frame=seed_frame)
         self.stack.setCurrentIndex(self.SCREEN_TACTIC_BOARD)
 
     def _send_current_tick_to_tactic_board(self) -> None:
+        if self.is_playing:
+            self.toggle_playback()
+        cam = self.map_canvas.camera
+        self._replay_return_state = {
+            "map_name": str(self.current_match.get("map_name", cam.map_name)) if isinstance(self.current_match, dict) else cam.map_name,
+            "playback_frame_pos": float(self.playback_frame_pos),
+            "current_frame_idx": int(self.current_frame_idx),
+            "camera_zoom": float(cam.zoom),
+            "camera_offset_x": float(cam.offset_x),
+            "camera_offset_y": float(cam.offset_y),
+            "camera_floor": str(cam.active_floor),
+        }
         self.open_tactic_board(
-            map_name=self.map_canvas.camera.map_name,
+            map_name=cam.map_name,
             seed_frame=self.map_canvas.current_frame,
         )
+
+    def return_to_replay(self) -> None:
+        """Return seamlessly from Tactic Board to the active paused Replay session without re-parsing."""
+        if self.current_match is None or not self.frames:
+            self.return_to_main_menu()
+            return
+        self.tactic_screen.stop_playback()
+        state = self._replay_return_state or {}
+        target_map = str(state.get("map_name") or self.current_match.get("map_name", "de_mirage")).lower()
+        if self.map_canvas.camera.map_name != target_map:
+            self._load_graph_for_map(target_map)
+            self.map_canvas.load_map(target_map)
+        cam = self.map_canvas.camera
+        if "camera_zoom" in state:
+            cam.zoom = float(state["camera_zoom"])
+            cam.offset_x = float(state.get("camera_offset_x", 0.0))
+            cam.offset_y = float(state.get("camera_offset_y", 0.0))
+            cam.active_floor = str(state.get("camera_floor", cam.active_floor))
+
+        saved_pos = float(state.get("playback_frame_pos", self.playback_frame_pos))
+        saved_idx = max(0, min(len(self.frames) - 1, int(state.get("current_frame_idx", int(saved_pos)))))
+        self.stack.setCurrentIndex(self.SCREEN_REPLAY)
+        self.seek_to_frame_index(saved_idx)
+        self.playback_frame_pos = saved_pos
+        self._reposition_killfeed()
+        self.map_canvas.update()
 
     def _load_graph_for_map(self, map_name: str) -> None:
         self.map_graph = MapGraph()
@@ -3758,6 +3823,7 @@ class CounterStratWindow(QMainWindow):
         if not self.sorted_ticks:
             self.sorted_ticks = [int(f.get("tick", idx)) for idx, f in enumerate(self.frames)]
         self.match_kills = [dict(k) for k in payload.get("kills", []) if isinstance(k, dict)]
+        self.round_start_ticks = [int(t) for t in payload.get("round_start_ticks", [])]
         self._last_econ_round = -1
 
         tickrate = float(payload.get("tickrate", 64.0))
@@ -3919,6 +3985,7 @@ class CounterStratWindow(QMainWindow):
                 int(interp.get("round_num", 1)),
                 self.match_kills,
                 self._tick_rate,
+                round_start_ticks=self.round_start_ticks,
             )
 
     def _on_speed_combo_changed(self, _idx: int) -> None:

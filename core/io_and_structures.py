@@ -4124,6 +4124,17 @@ def _parse_demo_file(
         prev_t_sc = t_fin
         prev_ct_sc = ct_fin
 
+    # Assign unique sequential kill_id to every kill so simultaneous same-tick kills never collide
+    for k_seq, k_rec in enumerate(payload_kills):
+        if isinstance(k_rec, dict):
+            k_rec["kill_id"] = k_seq
+
+    round_start_ticks: list[int] = []
+    for rh in rounds_history:
+        st_tick = _safe_int(rh.get("start_tick"), -1)
+        if st_tick >= 0:
+            round_start_ticks.append(st_tick)
+
     payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "map_name": map_name,
@@ -4134,6 +4145,7 @@ def _parse_demo_file(
         "frames": frames,
         "sorted_ticks": sorted_ticks,
         "kills": payload_kills,
+        "round_start_ticks": round_start_ticks,
         "round_snapshots": snapshots,
         "rounds_history": rounds_history,
         "player_samples_by_id": samples,
