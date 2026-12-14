@@ -27,7 +27,7 @@ def _draw_icon_geometry(painter: QPainter, name: str, size: int, color: QColor) 
     scale = size / 20.0
     painter.scale(scale, scale)
 
-    pen = QPen(color, 1.55, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    pen = QPen(color, 1.95, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
     painter.setPen(pen)
     painter.setBrush(Qt.BrushStyle.NoBrush)
 
@@ -430,7 +430,7 @@ def make_toggle_icon(name: str, normal_color: str = _DEFAULT_COLOR, active_color
 _GRENADE_BADGE_CACHE: dict[tuple[str, int], QPixmap] = {}
 
 
-def make_grenade_badge_pixmap(grenade_type: str, size: int = 20) -> QPixmap:
+def make_grenade_badge_pixmap(grenade_type: str, size: int = 24) -> QPixmap:
     """Return a cached dark circular radar badge containing the crisp grenade vector icon."""
     gtype = str(grenade_type or "smoke").strip().lower()
     if gtype in ("incendiary", "incgrenade", "inferno"):

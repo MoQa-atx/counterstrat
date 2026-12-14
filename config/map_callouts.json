@@ -1,296 +1,3472 @@
 {
   "de_mirage": {
     "callouts": [
-      {"id": "T_SPAWN", "name": "T SPAWN", "x": 1280.0, "y": -110.0, "z": -160.0, "floor": "all", "role": "spawn"},
-      {"id": "T_RAMP", "name": "A RAMP", "x": 165.0, "y": -1420.0, "z": -160.0, "floor": "all", "role": "choke"},
-      {"id": "TETRIS", "name": "TETRIS", "x": -190.0, "y": -1620.0, "z": -160.0, "floor": "all", "role": "choke"},
-      {"id": "PALACE_INTERIOR", "name": "PALACE", "x": 320.0, "y": -2140.0, "z": -40.0, "floor": "all", "role": "choke"},
-      {"id": "PALACE_EXIT", "name": "PALACE EXIT", "x": -240.0, "y": -2120.0, "z": -40.0, "floor": "all", "role": "choke"},
-      {"id": "A_SITE", "name": "A SITE", "x": -540.0, "y": -1820.0, "z": -160.0, "floor": "all", "role": "site"},
-      {"id": "A_DEFAULT", "name": "TRIPLE", "x": -680.0, "y": -1980.0, "z": -160.0, "floor": "all", "role": "choke"},
-      {"id": "FIREBOX", "name": "FIREBOX", "x": -510.0, "y": -2210.0, "z": -160.0, "floor": "all", "role": "choke"},
-      {"id": "STAIRS", "name": "STAIRS", "x": -760.0, "y": -1420.0, "z": -110.0, "floor": "all", "role": "choke"},
-      {"id": "SANDWICH", "name": "SANDWICH", "x": -460.0, "y": -1460.0, "z": -160.0, "floor": "all", "role": "choke"},
-      {"id": "JUNGLE", "name": "JUNGLE", "x": -1060.0, "y": -1580.0, "z": -160.0, "floor": "all", "role": "choke"},
-      {"id": "CONNECTOR", "name": "CONNECTOR", "x": -1040.0, "y": -1120.0, "z": -160.0, "floor": "all", "role": "mid"},
-      {"id": "TICKET_BOOTH", "name": "CT TICKET", "x": -1290.0, "y": -2050.0, "z": -160.0, "floor": "all", "role": "choke"},
-      {"id": "CT_SPAWN", "name": "CT SPAWN", "x": -1760.0, "y": -1880.0, "z": -160.0, "floor": "all", "role": "spawn"},
-      {"id": "TOP_MID", "name": "TOP MID", "x": 290.0, "y": -490.0, "z": -160.0, "floor": "all", "role": "mid"},
-      {"id": "MID_BOXES", "name": "MID", "x": -210.0, "y": -680.0, "z": -160.0, "floor": "all", "role": "mid"},
-      {"id": "CATWALK", "name": "CATWALK", "x": -920.0, "y": -480.0, "z": -160.0, "floor": "all", "role": "mid"},
-      {"id": "CHAIR", "name": "CHAIR", "x": -690.0, "y": -820.0, "z": -160.0, "floor": "all", "role": "mid"},
-      {"id": "UNDERPASS", "name": "UNDERPASS", "x": -1080.0, "y": -690.0, "z": -320.0, "floor": "all", "role": "mid"},
-      {"id": "MID_WINDOW", "name": "WINDOW", "x": -1310.0, "y": -960.0, "z": -80.0, "floor": "all", "role": "mid"},
-      {"id": "LADDER_ROOM", "name": "LADDER", "x": -1410.0, "y": -560.0, "z": -80.0, "floor": "all", "role": "choke"},
-      {"id": "SHORT_B", "name": "B SHORT", "x": -1490.0, "y": -240.0, "z": -160.0, "floor": "all", "role": "choke"},
-      {"id": "B_APARTMENTS", "name": "B APPS", "x": -980.0, "y": 560.0, "z": -40.0, "floor": "all", "role": "choke"},
-      {"id": "B_VAN", "name": "VAN", "x": -1780.0, "y": 520.0, "z": -160.0, "floor": "all", "role": "choke"},
-      {"id": "B_SITE", "name": "B SITE", "x": -2040.0, "y": 290.0, "z": -160.0, "floor": "all", "role": "site"},
-      {"id": "B_BENCH", "name": "BENCH", "x": -2320.0, "y": 440.0, "z": -160.0, "floor": "all", "role": "choke"},
-      {"id": "MARKET_WINDOW", "name": "MARKET WIN", "x": -2160.0, "y": -410.0, "z": -160.0, "floor": "all", "role": "choke"},
-      {"id": "MARKET_DOOR", "name": "MARKET", "x": -1940.0, "y": -760.0, "z": -160.0, "floor": "all", "role": "choke"}
+      {
+        "id": "T_SPAWN",
+        "name": "T SPAWN",
+        "x": 1280.0,
+        "y": -127.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "spawn"
+      },
+      {
+        "id": "T_RAMP",
+        "name": "A RAMP",
+        "x": 620.0,
+        "y": -1337.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "TETRIS",
+        "name": "TETRIS",
+        "x": -105.0,
+        "y": -1597.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "PALACE_INTERIOR",
+        "name": "PALACE",
+        "x": 670.0,
+        "y": -2162.0,
+        "z": -40.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "PALACE_EXIT",
+        "name": "PALACE EXIT",
+        "x": 120.0,
+        "y": -2027.0,
+        "z": -40.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "A_SITE",
+        "name": "A SITE",
+        "x": -280.0,
+        "y": -1912.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "site"
+      },
+      {
+        "id": "A_DEFAULT",
+        "name": "DEFAULT A",
+        "x": -420.0,
+        "y": -2162.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "FIREBOX",
+        "name": "FIREBOX",
+        "x": -180.0,
+        "y": -2312.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "STAIRS",
+        "name": "STAIRS",
+        "x": -705.0,
+        "y": -1412.0,
+        "z": -110.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "SANDWICH",
+        "name": "SANDWICH",
+        "x": -345.0,
+        "y": -1512.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "JUNGLE",
+        "name": "JUNGLE",
+        "x": -1105.0,
+        "y": -1312.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "CONNECTOR",
+        "name": "CONNECTOR",
+        "x": -680.0,
+        "y": -1012.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "TICKET_BOOTH",
+        "name": "TICKET",
+        "x": -1205.0,
+        "y": -2312.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "CT_SPAWN",
+        "name": "CT SPAWN",
+        "x": -1760.0,
+        "y": -1877.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "spawn"
+      },
+      {
+        "id": "TOP_MID",
+        "name": "TOP MID",
+        "x": 345.0,
+        "y": -312.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "MID_BOXES",
+        "name": "MID",
+        "x": -180.0,
+        "y": -687.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "CATWALK",
+        "name": "CATWALK",
+        "x": -890.0,
+        "y": -477.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "CHAIR",
+        "name": "CHAIR",
+        "x": -555.0,
+        "y": -762.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "UNDERPASS",
+        "name": "UNDERPASS",
+        "x": -1030.0,
+        "y": -737.0,
+        "z": -320.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "MID_WINDOW",
+        "name": "WINDOW",
+        "x": -1305.0,
+        "y": -962.0,
+        "z": -80.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "LADDER_ROOM",
+        "name": "LADDER",
+        "x": -1255.0,
+        "y": -512.0,
+        "z": -80.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "SHORT_B",
+        "name": "B SHORT",
+        "x": -1155.0,
+        "y": -162.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_APARTMENTS",
+        "name": "B APPS",
+        "x": -980.0,
+        "y": 563.0,
+        "z": -40.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_VAN",
+        "name": "VAN",
+        "x": -1780.0,
+        "y": 523.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_SITE",
+        "name": "B SITE",
+        "x": -2030.0,
+        "y": 338.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "site"
+      },
+      {
+        "id": "B_BENCH",
+        "name": "BENCH",
+        "x": -2330.0,
+        "y": 438.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "MARKET_WINDOW",
+        "name": "MARKET WIN",
+        "x": -2055.0,
+        "y": -487.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "MARKET_DOOR",
+        "name": "MARKET",
+        "x": -1620.0,
+        "y": -1012.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "choke"
+      }
     ]
   },
   "de_inferno": {
     "callouts": [
-      {"id": "T_SPAWN", "name": "T SPAWN", "x": -1580.0, "y": 410.0, "z": 60.0, "floor": "all", "role": "spawn"},
-      {"id": "T_RAMP", "name": "T RAMP", "x": -780.0, "y": 520.0, "z": 100.0, "floor": "all", "role": "choke"},
-      {"id": "BANANA", "name": "BANANA", "x": -120.0, "y": 1460.0, "z": 130.0, "floor": "all", "role": "choke"},
-      {"id": "CAR_B", "name": "CAR", "x": 160.0, "y": 2080.0, "z": 160.0, "floor": "all", "role": "choke"},
-      {"id": "B_SITE", "name": "B SITE", "x": 450.0, "y": 2660.0, "z": 160.0, "floor": "all", "role": "site"},
-      {"id": "COFFINS", "name": "COFFINS", "x": 760.0, "y": 3180.0, "z": 160.0, "floor": "all", "role": "choke"},
-      {"id": "DARK", "name": "DARK", "x": 120.0, "y": 3020.0, "z": 160.0, "floor": "all", "role": "choke"},
-      {"id": "NEWBOX", "name": "NEWBOX", "x": 190.0, "y": 2650.0, "z": 160.0, "floor": "all", "role": "choke"},
-      {"id": "RUINS", "name": "CHURCH", "x": 1060.0, "y": 2740.0, "z": 160.0, "floor": "all", "role": "choke"},
-      {"id": "CT_SPAWN", "name": "CT SPAWN", "x": 2360.0, "y": 2040.0, "z": 135.0, "floor": "all", "role": "spawn"},
-      {"id": "MID", "name": "MID", "x": 280.0, "y": 620.0, "z": 120.0, "floor": "all", "role": "mid"},
-      {"id": "TOP_MID", "name": "TOP MID", "x": 790.0, "y": 670.0, "z": 130.0, "floor": "all", "role": "mid"},
-      {"id": "SECOND_MID", "name": "2ND MID", "x": 520.0, "y": -90.0, "z": 110.0, "floor": "all", "role": "mid"},
-      {"id": "BOILER", "name": "BOILER", "x": 1180.0, "y": 420.0, "z": 140.0, "floor": "all", "role": "choke"},
-      {"id": "APARTMENTS", "name": "APPS", "x": 1520.0, "y": -180.0, "z": 240.0, "floor": "all", "role": "choke"},
-      {"id": "SHORT_A", "name": "LANE", "x": 1460.0, "y": 540.0, "z": 150.0, "floor": "all", "role": "choke"},
-      {"id": "LONG_A", "name": "LONG A", "x": 1450.0, "y": 1120.0, "z": 145.0, "floor": "all", "role": "choke"},
-      {"id": "ARCH", "name": "ARCH", "x": 1820.0, "y": 1440.0, "z": 145.0, "floor": "all", "role": "choke"},
-      {"id": "LIBRARY", "name": "LIBRARY", "x": 2480.0, "y": 1120.0, "z": 145.0, "floor": "all", "role": "choke"},
-      {"id": "A_SITE", "name": "A SITE", "x": 2040.0, "y": 410.0, "z": 160.0, "floor": "all", "role": "site"},
-      {"id": "PIT", "name": "PIT", "x": 2360.0, "y": -140.0, "z": 120.0, "floor": "all", "role": "choke"},
-      {"id": "GRAVEYARD", "name": "GRAVEYARD", "x": 2450.0, "y": 290.0, "z": 185.0, "floor": "all", "role": "choke"}
+      {
+        "id": "T_SPAWN",
+        "name": "T SPAWN",
+        "x": -1580.0,
+        "y": 410.0,
+        "z": 60.0,
+        "floor": "all",
+        "role": "spawn"
+      },
+      {
+        "id": "T_RAMP",
+        "name": "T RAMP",
+        "x": -780.0,
+        "y": 520.0,
+        "z": 100.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "BANANA",
+        "name": "BANANA",
+        "x": 142.5,
+        "y": 1224.0,
+        "z": 130.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "CAR_B",
+        "name": "CAR",
+        "x": 363.0,
+        "y": 2047.2,
+        "z": 160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_SITE",
+        "name": "B SITE",
+        "x": 412.0,
+        "y": 2831.2,
+        "z": 160.0,
+        "floor": "all",
+        "role": "site"
+      },
+      {
+        "id": "COFFINS",
+        "name": "COFFINS",
+        "x": 760.0,
+        "y": 3180.0,
+        "z": 160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "DARK",
+        "name": "DARK",
+        "x": 120.0,
+        "y": 3020.0,
+        "z": 160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "NEWBOX",
+        "name": "NEWBOX",
+        "x": 206.2,
+        "y": 2615.6,
+        "z": 160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "RUINS",
+        "name": "CHURCH",
+        "x": 1060.0,
+        "y": 2740.0,
+        "z": 160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "CT_SPAWN",
+        "name": "CT SPAWN",
+        "x": 2360.0,
+        "y": 2040.0,
+        "z": 135.0,
+        "floor": "all",
+        "role": "spawn"
+      },
+      {
+        "id": "MID",
+        "name": "MID",
+        "x": 280.0,
+        "y": 620.0,
+        "z": 120.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "TOP_MID",
+        "name": "TOP MID",
+        "x": 790.0,
+        "y": 670.0,
+        "z": 130.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "SECOND_MID",
+        "name": "2ND MID",
+        "x": 520.0,
+        "y": -90.0,
+        "z": 110.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "BOILER",
+        "name": "BOILER",
+        "x": 1180.0,
+        "y": 420.0,
+        "z": 140.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "APARTMENTS",
+        "name": "APPS",
+        "x": 1543.9,
+        "y": -275.4,
+        "z": 240.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "SHORT_A",
+        "name": "LANE",
+        "x": 1460.0,
+        "y": 540.0,
+        "z": 150.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "LONG_A",
+        "name": "LONG A",
+        "x": 1450.0,
+        "y": 1120.0,
+        "z": 145.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "ARCH",
+        "name": "ARCH",
+        "x": 1820.0,
+        "y": 1440.0,
+        "z": 145.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "LIBRARY",
+        "name": "LIBRARY",
+        "x": 2480.0,
+        "y": 1120.0,
+        "z": 145.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "A_SITE",
+        "name": "A SITE",
+        "x": 2004.5,
+        "y": 440.0,
+        "z": 160.0,
+        "floor": "all",
+        "role": "site"
+      },
+      {
+        "id": "PIT",
+        "name": "PIT",
+        "x": 2360.0,
+        "y": -140.0,
+        "z": 120.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "GRAVEYARD",
+        "name": "GRAVEYARD",
+        "x": 2450.0,
+        "y": 290.0,
+        "z": 185.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "ALT_MID",
+        "name": "ALT MID",
+        "x": -323.0,
+        "y": -368.5,
+        "z": 110.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "BALCONY",
+        "name": "BALCONY",
+        "x": 1980.0,
+        "y": -148.0,
+        "z": 240.0,
+        "floor": "all",
+        "role": "choke"
+      }
     ],
     "edges": [
-      ["T_SPAWN", "T_RAMP"], ["T_RAMP", "BANANA"], ["T_RAMP", "MID"], ["T_RAMP", "SECOND_MID"],
-      ["BANANA", "CAR_B"], ["CAR_B", "B_SITE"], ["B_SITE", "NEWBOX"], ["B_SITE", "DARK"],
-      ["B_SITE", "COFFINS"], ["COFFINS", "RUINS"], ["RUINS", "CT_SPAWN"], ["CT_SPAWN", "ARCH"],
-      ["CT_SPAWN", "LIBRARY"], ["MID", "TOP_MID"], ["MID", "SECOND_MID"], ["SECOND_MID", "APARTMENTS"],
-      ["TOP_MID", "BOILER"], ["TOP_MID", "LONG_A"], ["BOILER", "SHORT_A"], ["BOILER", "APARTMENTS"],
-      ["SHORT_A", "A_SITE"], ["APARTMENTS", "PIT"], ["APARTMENTS", "A_SITE"], ["LONG_A", "ARCH"],
-      ["LONG_A", "A_SITE"], ["ARCH", "LIBRARY"], ["LIBRARY", "A_SITE"], ["A_SITE", "PIT"], ["A_SITE", "GRAVEYARD"]
+      [
+        "T_SPAWN",
+        "T_RAMP"
+      ],
+      [
+        "T_RAMP",
+        "BANANA"
+      ],
+      [
+        "T_RAMP",
+        "MID"
+      ],
+      [
+        "T_RAMP",
+        "SECOND_MID"
+      ],
+      [
+        "BANANA",
+        "CAR_B"
+      ],
+      [
+        "CAR_B",
+        "B_SITE"
+      ],
+      [
+        "B_SITE",
+        "NEWBOX"
+      ],
+      [
+        "B_SITE",
+        "DARK"
+      ],
+      [
+        "B_SITE",
+        "COFFINS"
+      ],
+      [
+        "COFFINS",
+        "RUINS"
+      ],
+      [
+        "RUINS",
+        "CT_SPAWN"
+      ],
+      [
+        "CT_SPAWN",
+        "ARCH"
+      ],
+      [
+        "CT_SPAWN",
+        "LIBRARY"
+      ],
+      [
+        "MID",
+        "TOP_MID"
+      ],
+      [
+        "MID",
+        "SECOND_MID"
+      ],
+      [
+        "SECOND_MID",
+        "APARTMENTS"
+      ],
+      [
+        "TOP_MID",
+        "BOILER"
+      ],
+      [
+        "TOP_MID",
+        "LONG_A"
+      ],
+      [
+        "BOILER",
+        "SHORT_A"
+      ],
+      [
+        "BOILER",
+        "APARTMENTS"
+      ],
+      [
+        "SHORT_A",
+        "A_SITE"
+      ],
+      [
+        "APARTMENTS",
+        "PIT"
+      ],
+      [
+        "APARTMENTS",
+        "A_SITE"
+      ],
+      [
+        "LONG_A",
+        "ARCH"
+      ],
+      [
+        "LONG_A",
+        "A_SITE"
+      ],
+      [
+        "ARCH",
+        "LIBRARY"
+      ],
+      [
+        "LIBRARY",
+        "A_SITE"
+      ],
+      [
+        "A_SITE",
+        "PIT"
+      ],
+      [
+        "A_SITE",
+        "GRAVEYARD"
+      ],
+      [
+        "ALT_MID",
+        "SECOND_MID"
+      ],
+      [
+        "ALT_MID",
+        "T_RAMP"
+      ],
+      [
+        "BALCONY",
+        "APARTMENTS"
+      ],
+      [
+        "BALCONY",
+        "A_SITE"
+      ]
     ]
   },
   "de_dust2": {
     "callouts": [
-      {"id": "T_SPAWN", "name": "T SPAWN", "x": -640.0, "y": -790.0, "z": 120.0, "floor": "all", "role": "spawn"},
-      {"id": "OUTSIDE_LONG", "name": "OUTSIDE LONG", "x": 260.0, "y": -260.0, "z": 20.0, "floor": "all", "role": "choke"},
-      {"id": "LONG_DOORS", "name": "LONG DOORS", "x": 660.0, "y": 290.0, "z": 20.0, "floor": "all", "role": "choke"},
-      {"id": "PIT", "name": "PIT", "x": 1460.0, "y": 420.0, "z": -60.0, "floor": "all", "role": "choke"},
-      {"id": "LONG_A", "name": "LONG A", "x": 1350.0, "y": 1340.0, "z": 20.0, "floor": "all", "role": "choke"},
-      {"id": "CAR_A", "name": "A CAR", "x": 1520.0, "y": 1910.0, "z": 20.0, "floor": "all", "role": "choke"},
-      {"id": "A_SITE", "name": "A SITE", "x": 1150.0, "y": 2480.0, "z": 120.0, "floor": "all", "role": "site"},
-      {"id": "GOOSE", "name": "GOOSE", "x": 1180.0, "y": 2920.0, "z": 130.0, "floor": "all", "role": "choke"},
-      {"id": "SHORT_A", "name": "SHORT", "x": 380.0, "y": 2120.0, "z": 100.0, "floor": "all", "role": "choke"},
-      {"id": "CATWALK", "name": "CATWALK", "x": 240.0, "y": 1520.0, "z": 90.0, "floor": "all", "role": "mid"},
-      {"id": "XBOX", "name": "XBOX", "x": -330.0, "y": 1390.0, "z": 20.0, "floor": "all", "role": "mid"},
-      {"id": "TOP_MID", "name": "TOP MID", "x": -350.0, "y": 540.0, "z": 10.0, "floor": "all", "role": "mid"},
-      {"id": "MID_DOORS", "name": "MID DOORS", "x": -480.0, "y": 1760.0, "z": -120.0, "floor": "all", "role": "mid"},
-      {"id": "CT_MID", "name": "CT MID", "x": -490.0, "y": 2250.0, "z": -120.0, "floor": "all", "role": "mid"},
-      {"id": "CT_SPAWN", "name": "CT SPAWN", "x": 290.0, "y": 2210.0, "z": -120.0, "floor": "all", "role": "spawn"},
-      {"id": "LOWER_TUNNELS", "name": "LOWER TUNS", "x": -1080.0, "y": 1340.0, "z": -40.0, "floor": "all", "role": "choke"},
-      {"id": "UPPER_TUNNELS", "name": "B TUNNELS", "x": -1720.0, "y": 1240.0, "z": 35.0, "floor": "all", "role": "choke"},
-      {"id": "OUTSIDE_TUNNELS", "name": "OUTSIDE TUNS", "x": -1660.0, "y": 190.0, "z": 45.0, "floor": "all", "role": "choke"},
-      {"id": "B_SITE", "name": "B SITE", "x": -1610.0, "y": 2580.0, "z": 10.0, "floor": "all", "role": "site"},
-      {"id": "B_CAR", "name": "B CAR", "x": -1910.0, "y": 2120.0, "z": 10.0, "floor": "all", "role": "choke"},
-      {"id": "B_WINDOW", "name": "B WINDOW", "x": -1180.0, "y": 2440.0, "z": 35.0, "floor": "all", "role": "choke"},
-      {"id": "B_DOORS", "name": "B DOORS", "x": -1210.0, "y": 2080.0, "z": 10.0, "floor": "all", "role": "choke"}
+      {
+        "id": "T_SPAWN",
+        "name": "T SPAWN",
+        "x": -640.0,
+        "y": -790.0,
+        "z": 120.0,
+        "floor": "all",
+        "role": "spawn"
+      },
+      {
+        "id": "OUTSIDE_LONG",
+        "name": "OUTSIDE LONG",
+        "x": 274.0,
+        "y": -83.0,
+        "z": 20.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "LONG_DOORS",
+        "name": "LONG DOORS",
+        "x": 656.8,
+        "y": 643.0,
+        "z": 20.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "PIT",
+        "name": "PIT",
+        "x": 1460.0,
+        "y": 420.0,
+        "z": -60.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "LONG_A",
+        "name": "LONG A",
+        "x": 1350.0,
+        "y": 1340.0,
+        "z": 20.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "CAR_A",
+        "name": "A CAR",
+        "x": 1520.0,
+        "y": 1910.0,
+        "z": 20.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "A_SITE",
+        "name": "A SITE",
+        "x": 1150.0,
+        "y": 2480.0,
+        "z": 120.0,
+        "floor": "all",
+        "role": "site"
+      },
+      {
+        "id": "GOOSE",
+        "name": "GOOSE",
+        "x": 1180.0,
+        "y": 2920.0,
+        "z": 130.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "SHORT_A",
+        "name": "SHORT",
+        "x": 384.0,
+        "y": 1985.0,
+        "z": 100.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "CATWALK",
+        "name": "CATWALK",
+        "x": 240.0,
+        "y": 1520.0,
+        "z": 90.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "XBOX",
+        "name": "XBOX",
+        "x": -330.0,
+        "y": 1390.0,
+        "z": 20.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "TOP_MID",
+        "name": "TOP MID",
+        "x": -350.0,
+        "y": 540.0,
+        "z": 10.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "MID_DOORS",
+        "name": "MID DOORS",
+        "x": -480.0,
+        "y": 1760.0,
+        "z": -120.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "CT_MID",
+        "name": "CT MID",
+        "x": -490.0,
+        "y": 2250.0,
+        "z": -120.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "CT_SPAWN",
+        "name": "CT SPAWN",
+        "x": 208.0,
+        "y": 2403.0,
+        "z": -120.0,
+        "floor": "all",
+        "role": "spawn"
+      },
+      {
+        "id": "LOWER_TUNNELS",
+        "name": "LOWER TUNS",
+        "x": -980.0,
+        "y": 1413.0,
+        "z": -40.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "UPPER_TUNNELS",
+        "name": "B TUNNELS",
+        "x": -1719.2,
+        "y": 1171.0,
+        "z": 35.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "OUTSIDE_TUNNELS",
+        "name": "OUTSIDE TUNS",
+        "x": -1660.0,
+        "y": 190.0,
+        "z": 45.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_SITE",
+        "name": "B SITE",
+        "x": -1610.0,
+        "y": 2580.0,
+        "z": 10.0,
+        "floor": "all",
+        "role": "site"
+      },
+      {
+        "id": "B_CAR",
+        "name": "B CAR",
+        "x": -1910.0,
+        "y": 2120.0,
+        "z": 10.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_WINDOW",
+        "name": "B WINDOW",
+        "x": -1180.0,
+        "y": 2440.0,
+        "z": 35.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_DOORS",
+        "name": "B DOORS",
+        "x": -1156.0,
+        "y": 2205.0,
+        "z": 10.0,
+        "floor": "all",
+        "role": "choke"
+      }
     ],
     "edges": [
-      ["T_SPAWN", "OUTSIDE_LONG"], ["T_SPAWN", "TOP_MID"], ["T_SPAWN", "OUTSIDE_TUNNELS"],
-      ["OUTSIDE_LONG", "LONG_DOORS"], ["LONG_DOORS", "PIT"], ["LONG_DOORS", "LONG_A"],
-      ["PIT", "LONG_A"], ["LONG_A", "CAR_A"], ["CAR_A", "A_SITE"], ["A_SITE", "GOOSE"],
-      ["A_SITE", "SHORT_A"], ["A_SITE", "CT_SPAWN"], ["SHORT_A", "CATWALK"], ["CATWALK", "XBOX"],
-      ["TOP_MID", "XBOX"], ["XBOX", "MID_DOORS"], ["XBOX", "LOWER_TUNNELS"],
-      ["MID_DOORS", "CT_MID"], ["CT_MID", "CT_SPAWN"], ["CT_MID", "B_DOORS"], ["CT_MID", "B_WINDOW"],
-      ["OUTSIDE_TUNNELS", "UPPER_TUNNELS"], ["UPPER_TUNNELS", "LOWER_TUNNELS"],
-      ["UPPER_TUNNELS", "B_SITE"], ["UPPER_TUNNELS", "B_CAR"], ["B_CAR", "B_SITE"],
-      ["B_SITE", "B_WINDOW"], ["B_SITE", "B_DOORS"]
+      [
+        "T_SPAWN",
+        "OUTSIDE_LONG"
+      ],
+      [
+        "T_SPAWN",
+        "TOP_MID"
+      ],
+      [
+        "T_SPAWN",
+        "OUTSIDE_TUNNELS"
+      ],
+      [
+        "OUTSIDE_LONG",
+        "LONG_DOORS"
+      ],
+      [
+        "LONG_DOORS",
+        "PIT"
+      ],
+      [
+        "LONG_DOORS",
+        "LONG_A"
+      ],
+      [
+        "PIT",
+        "LONG_A"
+      ],
+      [
+        "LONG_A",
+        "CAR_A"
+      ],
+      [
+        "CAR_A",
+        "A_SITE"
+      ],
+      [
+        "A_SITE",
+        "GOOSE"
+      ],
+      [
+        "A_SITE",
+        "SHORT_A"
+      ],
+      [
+        "A_SITE",
+        "CT_SPAWN"
+      ],
+      [
+        "SHORT_A",
+        "CATWALK"
+      ],
+      [
+        "CATWALK",
+        "XBOX"
+      ],
+      [
+        "TOP_MID",
+        "XBOX"
+      ],
+      [
+        "XBOX",
+        "MID_DOORS"
+      ],
+      [
+        "XBOX",
+        "LOWER_TUNNELS"
+      ],
+      [
+        "MID_DOORS",
+        "CT_MID"
+      ],
+      [
+        "CT_MID",
+        "CT_SPAWN"
+      ],
+      [
+        "CT_MID",
+        "B_DOORS"
+      ],
+      [
+        "CT_MID",
+        "B_WINDOW"
+      ],
+      [
+        "OUTSIDE_TUNNELS",
+        "UPPER_TUNNELS"
+      ],
+      [
+        "UPPER_TUNNELS",
+        "LOWER_TUNNELS"
+      ],
+      [
+        "UPPER_TUNNELS",
+        "B_SITE"
+      ],
+      [
+        "UPPER_TUNNELS",
+        "B_CAR"
+      ],
+      [
+        "B_CAR",
+        "B_SITE"
+      ],
+      [
+        "B_SITE",
+        "B_WINDOW"
+      ],
+      [
+        "B_SITE",
+        "B_DOORS"
+      ]
     ]
   },
   "de_nuke": {
     "callouts": [
-      {"id": "T_SPAWN", "name": "T SPAWN", "x": -1860.0, "y": -980.0, "z": -410.0, "floor": "upper", "role": "spawn"},
-      {"id": "LOBBY", "name": "LOBBY", "x": -480.0, "y": -920.0, "z": -410.0, "floor": "upper", "role": "choke"},
-      {"id": "SQUEAKY", "name": "SQUEAKY", "x": 190.0, "y": -820.0, "z": -410.0, "floor": "upper", "role": "choke"},
-      {"id": "HUT", "name": "HUT", "x": 150.0, "y": -1180.0, "z": -410.0, "floor": "upper", "role": "choke"},
-      {"id": "A_SITE", "name": "A SITE", "x": 620.0, "y": -960.0, "z": -410.0, "floor": "upper", "role": "site"},
-      {"id": "HEAVEN", "name": "HEAVEN", "x": 1150.0, "y": -640.0, "z": -160.0, "floor": "upper", "role": "choke"},
-      {"id": "HELL", "name": "HELL", "x": 1160.0, "y": -440.0, "z": -410.0, "floor": "upper", "role": "choke"},
-      {"id": "MAIN", "name": "MINI / MAIN", "x": 660.0, "y": -1420.0, "z": -410.0, "floor": "upper", "role": "choke"},
-      {"id": "OUTSIDE", "name": "OUTSIDE", "x": 380.0, "y": -1920.0, "z": -410.0, "floor": "upper", "role": "mid"},
-      {"id": "RED_BOX", "name": "RED BOX", "x": 690.0, "y": -1940.0, "z": -410.0, "floor": "upper", "role": "mid"},
-      {"id": "GARAGE", "name": "GARAGE", "x": 1460.0, "y": -1750.0, "z": -410.0, "floor": "upper", "role": "mid"},
-      {"id": "SECRET", "name": "SECRET", "x": 1560.0, "y": -2120.0, "z": -560.0, "floor": "all", "role": "choke"},
-      {"id": "RADIO", "name": "RADIO", "x": -110.0, "y": -340.0, "z": -410.0, "floor": "upper", "role": "choke"},
-      {"id": "RAMP", "name": "RAMP", "x": 660.0, "y": -180.0, "z": -520.0, "floor": "all", "role": "choke"},
-      {"id": "CT_SPAWN", "name": "CT SPAWN", "x": 2280.0, "y": -460.0, "z": -410.0, "floor": "upper", "role": "spawn"},
-      {"id": "VENT", "name": "VENT", "x": 620.0, "y": -1190.0, "z": -640.0, "floor": "lower", "role": "choke"},
-      {"id": "B_SITE", "name": "B SITE", "x": 640.0, "y": -980.0, "z": -760.0, "floor": "lower", "role": "site"},
-      {"id": "CONTROL", "name": "CONTROL", "x": 1150.0, "y": -790.0, "z": -760.0, "floor": "lower", "role": "choke"},
-      {"id": "DARK_B", "name": "DARK", "x": 240.0, "y": -720.0, "z": -760.0, "floor": "lower", "role": "choke"},
-      {"id": "DECON", "name": "DECON", "x": 180.0, "y": -1210.0, "z": -760.0, "floor": "lower", "role": "choke"},
-      {"id": "TUNNELS_B", "name": "B TUNNELS", "x": 1020.0, "y": -1550.0, "z": -760.0, "floor": "lower", "role": "choke"}
+      {
+        "id": "T_SPAWN",
+        "name": "T SPAWN",
+        "x": -1860.0,
+        "y": -980.0,
+        "z": -410.0,
+        "floor": "upper",
+        "role": "spawn"
+      },
+      {
+        "id": "LOBBY",
+        "name": "LOBBY",
+        "x": -480.0,
+        "y": -920.0,
+        "z": -410.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "SQUEAKY",
+        "name": "SQUEAKY",
+        "x": 190.0,
+        "y": -820.0,
+        "z": -410.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "HUT",
+        "name": "HUT",
+        "x": 150.0,
+        "y": -1180.0,
+        "z": -410.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "A_SITE",
+        "name": "A SITE",
+        "x": 684.0,
+        "y": -788.0,
+        "z": -410.0,
+        "floor": "upper",
+        "role": "site"
+      },
+      {
+        "id": "HEAVEN",
+        "name": "HEAVEN",
+        "x": 1167.0,
+        "y": -683.0,
+        "z": -160.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "HELL",
+        "name": "HELL",
+        "x": 1132.0,
+        "y": -298.0,
+        "z": -410.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "MAIN",
+        "name": "MINI / MAIN",
+        "x": 660.0,
+        "y": -1420.0,
+        "z": -410.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "OUTSIDE",
+        "name": "OUTSIDE",
+        "x": 187.0,
+        "y": -2013.0,
+        "z": -410.0,
+        "floor": "upper",
+        "role": "mid"
+      },
+      {
+        "id": "RED_BOX",
+        "name": "RED BOX",
+        "x": 747.0,
+        "y": -1943.0,
+        "z": -410.0,
+        "floor": "upper",
+        "role": "mid"
+      },
+      {
+        "id": "GARAGE",
+        "name": "GARAGE",
+        "x": 1460.0,
+        "y": -1750.0,
+        "z": -410.0,
+        "floor": "upper",
+        "role": "mid"
+      },
+      {
+        "id": "SECRET",
+        "name": "SECRET",
+        "x": 1559.0,
+        "y": -2118.0,
+        "z": -560.0,
+        "floor": "lower",
+        "role": "choke"
+      },
+      {
+        "id": "RADIO",
+        "name": "RADIO",
+        "x": -110.0,
+        "y": -340.0,
+        "z": -410.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "RAMP",
+        "name": "RAMP",
+        "x": 660.0,
+        "y": -180.0,
+        "z": -520.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "CT_SPAWN",
+        "name": "CT SPAWN",
+        "x": 2280.0,
+        "y": -460.0,
+        "z": -410.0,
+        "floor": "upper",
+        "role": "spawn"
+      },
+      {
+        "id": "VENT",
+        "name": "VENT",
+        "x": 831.0,
+        "y": -683.0,
+        "z": -640.0,
+        "floor": "lower",
+        "role": "choke"
+      },
+      {
+        "id": "B_SITE",
+        "name": "B SITE",
+        "x": 607.0,
+        "y": -977.0,
+        "z": -760.0,
+        "floor": "lower",
+        "role": "site"
+      },
+      {
+        "id": "CONTROL",
+        "name": "CONTROL",
+        "x": 1251.0,
+        "y": -543.0,
+        "z": -760.0,
+        "floor": "lower",
+        "role": "choke"
+      },
+      {
+        "id": "DARK_B",
+        "name": "DARK",
+        "x": 362.0,
+        "y": -578.0,
+        "z": -760.0,
+        "floor": "lower",
+        "role": "choke"
+      },
+      {
+        "id": "DECON",
+        "name": "DECON",
+        "x": 187.0,
+        "y": -1397.0,
+        "z": -760.0,
+        "floor": "lower",
+        "role": "choke"
+      },
+      {
+        "id": "TUNNELS_B",
+        "name": "B TUNNELS",
+        "x": 1020.0,
+        "y": -1550.0,
+        "z": -760.0,
+        "floor": "lower",
+        "role": "choke"
+      },
+      {
+        "id": "SILO",
+        "name": "SILO",
+        "x": 82.0,
+        "y": -1663.0,
+        "z": -410.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "YARD",
+        "name": "YARD",
+        "x": 1027.0,
+        "y": -2328.0,
+        "z": -410.0,
+        "floor": "upper",
+        "role": "choke"
+      }
     ],
     "edges": [
-      ["T_SPAWN", "LOBBY"], ["T_SPAWN", "OUTSIDE"], ["LOBBY", "SQUEAKY"], ["LOBBY", "HUT"],
-      ["LOBBY", "RADIO"], ["SQUEAKY", "A_SITE"], ["HUT", "A_SITE"], ["A_SITE", "MAIN"],
-      ["A_SITE", "HEAVEN"], ["A_SITE", "VENT"], ["MAIN", "OUTSIDE"], ["OUTSIDE", "RED_BOX"],
-      ["RED_BOX", "GARAGE"], ["RED_BOX", "SECRET"], ["GARAGE", "CT_SPAWN"], ["GARAGE", "HELL"],
-      ["HELL", "HEAVEN"], ["HELL", "CT_SPAWN"], ["HELL", "RAMP"], ["RADIO", "RAMP"],
-      ["RAMP", "B_SITE"], ["RAMP", "CONTROL"], ["SECRET", "TUNNELS_B"], ["TUNNELS_B", "B_SITE"],
-      ["TUNNELS_B", "DECON"], ["DECON", "B_SITE"], ["VENT", "B_SITE"], ["B_SITE", "DARK_B"], ["B_SITE", "CONTROL"]
+      [
+        "T_SPAWN",
+        "LOBBY"
+      ],
+      [
+        "T_SPAWN",
+        "OUTSIDE"
+      ],
+      [
+        "LOBBY",
+        "SQUEAKY"
+      ],
+      [
+        "LOBBY",
+        "HUT"
+      ],
+      [
+        "LOBBY",
+        "RADIO"
+      ],
+      [
+        "SQUEAKY",
+        "A_SITE"
+      ],
+      [
+        "HUT",
+        "A_SITE"
+      ],
+      [
+        "A_SITE",
+        "MAIN"
+      ],
+      [
+        "A_SITE",
+        "HEAVEN"
+      ],
+      [
+        "A_SITE",
+        "VENT"
+      ],
+      [
+        "MAIN",
+        "OUTSIDE"
+      ],
+      [
+        "OUTSIDE",
+        "RED_BOX"
+      ],
+      [
+        "RED_BOX",
+        "GARAGE"
+      ],
+      [
+        "RED_BOX",
+        "SECRET"
+      ],
+      [
+        "GARAGE",
+        "CT_SPAWN"
+      ],
+      [
+        "GARAGE",
+        "HELL"
+      ],
+      [
+        "HELL",
+        "HEAVEN"
+      ],
+      [
+        "HELL",
+        "CT_SPAWN"
+      ],
+      [
+        "HELL",
+        "RAMP"
+      ],
+      [
+        "RADIO",
+        "RAMP"
+      ],
+      [
+        "RAMP",
+        "B_SITE"
+      ],
+      [
+        "RAMP",
+        "CONTROL"
+      ],
+      [
+        "SECRET",
+        "TUNNELS_B"
+      ],
+      [
+        "TUNNELS_B",
+        "B_SITE"
+      ],
+      [
+        "TUNNELS_B",
+        "DECON"
+      ],
+      [
+        "DECON",
+        "B_SITE"
+      ],
+      [
+        "VENT",
+        "B_SITE"
+      ],
+      [
+        "B_SITE",
+        "DARK_B"
+      ],
+      [
+        "B_SITE",
+        "CONTROL"
+      ],
+      [
+        "SILO",
+        "OUTSIDE"
+      ],
+      [
+        "SILO",
+        "MAIN"
+      ],
+      [
+        "YARD",
+        "RED_BOX"
+      ],
+      [
+        "YARD",
+        "GARAGE"
+      ]
     ]
   },
   "de_vertigo": {
     "callouts": [
-      {"id": "T_SPAWN", "name": "T SPAWN", "x": -2050.0, "y": -820.0, "z": 11500.0, "floor": "lower", "role": "spawn"},
-      {"id": "A_RAMP", "name": "A RAMP", "x": -980.0, "y": -1160.0, "z": 11680.0, "floor": "all", "role": "choke"},
-      {"id": "YELLOW", "name": "YELLOW", "x": -1120.0, "y": -790.0, "z": 11650.0, "floor": "lower", "role": "choke"},
-      {"id": "SHORT_A", "name": "A SHORT", "x": -620.0, "y": -1310.0, "z": 11780.0, "floor": "upper", "role": "choke"},
-      {"id": "SIDEWALK", "name": "SIDEWALK", "x": -520.0, "y": -1560.0, "z": 11780.0, "floor": "upper", "role": "choke"},
-      {"id": "A_SITE", "name": "A SITE", "x": -520.0, "y": -640.0, "z": 11780.0, "floor": "upper", "role": "site"},
-      {"id": "HEADSHOT_A", "name": "HEADSHOT", "x": -340.0, "y": -260.0, "z": 11780.0, "floor": "upper", "role": "choke"},
-      {"id": "HEAVEN_A", "name": "HEAVEN", "x": -890.0, "y": -320.0, "z": 11850.0, "floor": "upper", "role": "choke"},
-      {"id": "ELEVATOR", "name": "ELEVATOR", "x": -780.0, "y": 140.0, "z": 11780.0, "floor": "upper", "role": "choke"},
-      {"id": "MID", "name": "MID", "x": -1360.0, "y": 40.0, "z": 11780.0, "floor": "upper", "role": "mid"},
-      {"id": "T_MID", "name": "T MID", "x": -1760.0, "y": -220.0, "z": 11600.0, "floor": "lower", "role": "mid"},
-      {"id": "CONNECTOR", "name": "CONNECTOR", "x": -1180.0, "y": 540.0, "z": 11780.0, "floor": "upper", "role": "mid"},
-      {"id": "CT_SPAWN", "name": "CT SPAWN", "x": -920.0, "y": 820.0, "z": 11780.0, "floor": "upper", "role": "spawn"},
-      {"id": "B_STAIRS", "name": "B STAIRS", "x": -2240.0, "y": 240.0, "z": 11660.0, "floor": "all", "role": "choke"},
-      {"id": "B_SITE", "name": "B SITE", "x": -1860.0, "y": 820.0, "z": 11780.0, "floor": "upper", "role": "site"},
-      {"id": "WHITE_BOX", "name": "DEFAULT B", "x": -1980.0, "y": 620.0, "z": 11780.0, "floor": "upper", "role": "choke"},
-      {"id": "BACK_B", "name": "QUAD / BACK", "x": -1740.0, "y": 1160.0, "z": 11780.0, "floor": "upper", "role": "choke"},
-      {"id": "ELECTRIC", "name": "ELECTRIC", "x": -1420.0, "y": 890.0, "z": 11780.0, "floor": "upper", "role": "choke"},
-      {"id": "LADDER", "name": "LADDER", "x": -1520.0, "y": -560.0, "z": 11650.0, "floor": "lower", "role": "choke"}
+      {
+        "id": "T_SPAWN",
+        "name": "T SPAWN",
+        "x": -1568.0,
+        "y": -1278.0,
+        "z": 11500.0,
+        "floor": "lower",
+        "role": "spawn"
+      },
+      {
+        "id": "A_RAMP",
+        "name": "A RAMP",
+        "x": -980.0,
+        "y": -1160.0,
+        "z": 11680.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "YELLOW",
+        "name": "YELLOW",
+        "x": -1120.0,
+        "y": -790.0,
+        "z": 11650.0,
+        "floor": "lower",
+        "role": "choke"
+      },
+      {
+        "id": "SHORT_A",
+        "name": "A SHORT",
+        "x": -620.0,
+        "y": -1310.0,
+        "z": 11780.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "SIDEWALK",
+        "name": "SIDEWALK",
+        "x": -368.0,
+        "y": -1478.0,
+        "z": 11780.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "A_SITE",
+        "name": "A SITE",
+        "x": -288.0,
+        "y": -630.0,
+        "z": 11780.0,
+        "floor": "upper",
+        "role": "site"
+      },
+      {
+        "id": "HEADSHOT_A",
+        "name": "HEADSHOT",
+        "x": -340.0,
+        "y": -260.0,
+        "z": 11780.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "HEAVEN_A",
+        "name": "HEAVEN",
+        "x": -890.0,
+        "y": -320.0,
+        "z": 11850.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "ELEVATOR",
+        "name": "ELEVATOR",
+        "x": -780.0,
+        "y": 140.0,
+        "z": 11780.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "MID",
+        "name": "MID",
+        "x": -1488.0,
+        "y": -198.0,
+        "z": 11780.0,
+        "floor": "upper",
+        "role": "mid"
+      },
+      {
+        "id": "T_MID",
+        "name": "T MID",
+        "x": -1760.0,
+        "y": -220.0,
+        "z": 11600.0,
+        "floor": "lower",
+        "role": "mid"
+      },
+      {
+        "id": "CONNECTOR",
+        "name": "CONNECTOR",
+        "x": -1180.0,
+        "y": 540.0,
+        "z": 11780.0,
+        "floor": "upper",
+        "role": "mid"
+      },
+      {
+        "id": "CT_SPAWN",
+        "name": "CT SPAWN",
+        "x": -880.0,
+        "y": 782.0,
+        "z": 11780.0,
+        "floor": "upper",
+        "role": "spawn"
+      },
+      {
+        "id": "B_STAIRS",
+        "name": "B STAIRS",
+        "x": -2268.0,
+        "y": 262.0,
+        "z": 11660.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_SITE",
+        "name": "B SITE",
+        "x": -2268.0,
+        "y": 802.0,
+        "z": 11780.0,
+        "floor": "upper",
+        "role": "site"
+      },
+      {
+        "id": "WHITE_BOX",
+        "name": "DEFAULT B",
+        "x": -1980.0,
+        "y": 620.0,
+        "z": 11780.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "BACK_B",
+        "name": "QUAD / BACK",
+        "x": -1808.0,
+        "y": 1062.0,
+        "z": 11780.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "ELECTRIC",
+        "name": "ELECTRIC",
+        "x": -1420.0,
+        "y": 890.0,
+        "z": 11780.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "LADDER",
+        "name": "LADDER",
+        "x": -1520.0,
+        "y": -560.0,
+        "z": 11650.0,
+        "floor": "lower",
+        "role": "choke"
+      }
     ],
     "edges": [
-      ["T_SPAWN", "T_MID"], ["T_SPAWN", "YELLOW"], ["T_SPAWN", "B_STAIRS"], ["YELLOW", "A_RAMP"],
-      ["A_RAMP", "SHORT_A"], ["A_RAMP", "SIDEWALK"], ["SHORT_A", "A_SITE"], ["SIDEWALK", "A_SITE"],
-      ["A_SITE", "HEADSHOT_A"], ["A_SITE", "HEAVEN_A"], ["A_SITE", "ELEVATOR"],
-      ["T_MID", "LADDER"], ["T_MID", "MID"], ["LADDER", "MID"], ["MID", "HEAVEN_A"],
-      ["MID", "ELEVATOR"], ["MID", "CONNECTOR"], ["ELEVATOR", "CT_SPAWN"], ["CONNECTOR", "CT_SPAWN"],
-      ["CONNECTOR", "ELECTRIC"], ["CT_SPAWN", "ELECTRIC"], ["ELECTRIC", "B_SITE"],
-      ["B_STAIRS", "B_SITE"], ["B_STAIRS", "WHITE_BOX"], ["WHITE_BOX", "B_SITE"], ["B_SITE", "BACK_B"]
+      [
+        "T_SPAWN",
+        "T_MID"
+      ],
+      [
+        "T_SPAWN",
+        "YELLOW"
+      ],
+      [
+        "T_SPAWN",
+        "B_STAIRS"
+      ],
+      [
+        "YELLOW",
+        "A_RAMP"
+      ],
+      [
+        "A_RAMP",
+        "SHORT_A"
+      ],
+      [
+        "A_RAMP",
+        "SIDEWALK"
+      ],
+      [
+        "SHORT_A",
+        "A_SITE"
+      ],
+      [
+        "SIDEWALK",
+        "A_SITE"
+      ],
+      [
+        "A_SITE",
+        "HEADSHOT_A"
+      ],
+      [
+        "A_SITE",
+        "HEAVEN_A"
+      ],
+      [
+        "A_SITE",
+        "ELEVATOR"
+      ],
+      [
+        "T_MID",
+        "LADDER"
+      ],
+      [
+        "T_MID",
+        "MID"
+      ],
+      [
+        "LADDER",
+        "MID"
+      ],
+      [
+        "MID",
+        "HEAVEN_A"
+      ],
+      [
+        "MID",
+        "ELEVATOR"
+      ],
+      [
+        "MID",
+        "CONNECTOR"
+      ],
+      [
+        "ELEVATOR",
+        "CT_SPAWN"
+      ],
+      [
+        "CONNECTOR",
+        "CT_SPAWN"
+      ],
+      [
+        "CONNECTOR",
+        "ELECTRIC"
+      ],
+      [
+        "CT_SPAWN",
+        "ELECTRIC"
+      ],
+      [
+        "ELECTRIC",
+        "B_SITE"
+      ],
+      [
+        "B_STAIRS",
+        "B_SITE"
+      ],
+      [
+        "B_STAIRS",
+        "WHITE_BOX"
+      ],
+      [
+        "WHITE_BOX",
+        "B_SITE"
+      ],
+      [
+        "B_SITE",
+        "BACK_B"
+      ]
     ]
   },
   "de_ancient": {
     "callouts": [
-      {"id": "T_SPAWN", "name": "T SPAWN", "x": -480.0, "y": -2240.0, "z": 60.0, "floor": "all", "role": "spawn"},
-      {"id": "A_MAIN", "name": "A MAIN", "x": -1180.0, "y": -640.0, "z": 60.0, "floor": "all", "role": "choke"},
-      {"id": "A_YARD", "name": "A YARD", "x": -1360.0, "y": -1480.0, "z": 60.0, "floor": "all", "role": "choke"},
-      {"id": "A_SITE", "name": "A SITE", "x": -1280.0, "y": 520.0, "z": 60.0, "floor": "all", "role": "site"},
-      {"id": "DONUT", "name": "DONUT", "x": -640.0, "y": 290.0, "z": 60.0, "floor": "all", "role": "mid"},
-      {"id": "TEMPLE", "name": "TEMPLE", "x": -1440.0, "y": 1160.0, "z": 60.0, "floor": "all", "role": "choke"},
-      {"id": "CT_A", "name": "CT LANE", "x": -960.0, "y": 1240.0, "z": 60.0, "floor": "all", "role": "choke"},
-      {"id": "CT_SPAWN", "name": "CT SPAWN", "x": -220.0, "y": 1680.0, "z": 60.0, "floor": "all", "role": "spawn"},
-      {"id": "RED_ROOM", "name": "RED ROOM", "x": -260.0, "y": 890.0, "z": 60.0, "floor": "all", "role": "mid"},
-      {"id": "MID", "name": "MID", "x": -240.0, "y": -140.0, "z": 60.0, "floor": "all", "role": "mid"},
-      {"id": "ELBOW", "name": "ELBOW", "x": -520.0, "y": -890.0, "z": 60.0, "floor": "all", "role": "mid"},
-      {"id": "JAGUAR", "name": "CHEETAH", "x": 380.0, "y": -540.0, "z": 60.0, "floor": "all", "role": "choke"},
-      {"id": "CAVE", "name": "CAVE", "x": 420.0, "y": 190.0, "z": 60.0, "floor": "all", "role": "choke"},
-      {"id": "B_RAMP", "name": "B RAMP", "x": 640.0, "y": -1280.0, "z": 60.0, "floor": "all", "role": "choke"},
-      {"id": "B_DOOR", "name": "B MAIN", "x": 920.0, "y": -440.0, "z": 60.0, "floor": "all", "role": "choke"},
-      {"id": "B_SITE", "name": "B SITE", "x": 860.0, "y": 290.0, "z": 60.0, "floor": "all", "role": "site"},
-      {"id": "DARK_B", "name": "DARK", "x": 1260.0, "y": 620.0, "z": 60.0, "floor": "all", "role": "choke"},
-      {"id": "B_LONG", "name": "B LONG", "x": 1340.0, "y": -120.0, "z": 60.0, "floor": "all", "role": "choke"},
-      {"id": "B_ALLEY", "name": "ALLEY", "x": 480.0, "y": 1120.0, "z": 60.0, "floor": "all", "role": "choke"}
+      {
+        "id": "T_SPAWN",
+        "name": "T SPAWN",
+        "x": -458.0,
+        "y": -2236.0,
+        "z": -163.0,
+        "floor": "all",
+        "role": "spawn"
+      },
+      {
+        "id": "A_MAIN",
+        "name": "A MAIN",
+        "x": -1858.0,
+        "y": -186.0,
+        "z": 75.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "A_YARD",
+        "name": "YARD",
+        "x": -1803.0,
+        "y": -1036.0,
+        "z": -6.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "A_SITE",
+        "name": "A SITE",
+        "x": -1378.0,
+        "y": 814.0,
+        "z": 65.0,
+        "floor": "all",
+        "role": "site"
+      },
+      {
+        "id": "DONUT",
+        "name": "DONUT",
+        "x": -1393.0,
+        "y": -306.0,
+        "z": 60.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "TEMPLE",
+        "name": "TEMPLE",
+        "x": -1363.0,
+        "y": 1314.0,
+        "z": 60.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "CT_A",
+        "name": "CT LANE",
+        "x": -953.0,
+        "y": 1089.0,
+        "z": 60.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "CT_SPAWN",
+        "name": "CT SPAWN",
+        "x": -358.0,
+        "y": 1464.0,
+        "z": 27.0,
+        "floor": "all",
+        "role": "spawn"
+      },
+      {
+        "id": "RED_ROOM",
+        "name": "RED ROOM",
+        "x": -228.0,
+        "y": 739.0,
+        "z": 60.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "MID",
+        "name": "MID",
+        "x": -628.0,
+        "y": -396.0,
+        "z": 58.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "ELBOW",
+        "name": "ELBOW",
+        "x": -518.0,
+        "y": -891.0,
+        "z": 60.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "JAGUAR",
+        "name": "CHEETAH",
+        "x": 382.0,
+        "y": -541.0,
+        "z": 60.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "CAVE",
+        "name": "CAVE",
+        "x": 422.0,
+        "y": 164.0,
+        "z": 60.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_RAMP",
+        "name": "B RAMP",
+        "x": 1257.0,
+        "y": -561.0,
+        "z": 35.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_DOOR",
+        "name": "B MAIN",
+        "x": 1247.0,
+        "y": -186.0,
+        "z": 60.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_SITE",
+        "name": "B SITE",
+        "x": 997.0,
+        "y": 14.0,
+        "z": 131.0,
+        "floor": "all",
+        "role": "site"
+      },
+      {
+        "id": "DARK_B",
+        "name": "DARK",
+        "x": 1262.0,
+        "y": 619.0,
+        "z": 60.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_LONG",
+        "name": "PILLAR",
+        "x": 722.0,
+        "y": 139.0,
+        "z": 60.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_ALLEY",
+        "name": "ALLEY",
+        "x": 602.0,
+        "y": 809.0,
+        "z": 114.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "TOP_MID",
+        "name": "TOP MID",
+        "x": -543.0,
+        "y": 144.0,
+        "z": 163.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "HOUSE",
+        "name": "HOUSE",
+        "x": -468.0,
+        "y": 674.0,
+        "z": 138.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "WATER",
+        "name": "WATER",
+        "x": 597.0,
+        "y": -1736.0,
+        "z": -121.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "RUINS",
+        "name": "RUINS",
+        "x": 1047.0,
+        "y": -1336.0,
+        "z": 5.0,
+        "floor": "all",
+        "role": "choke"
+      }
     ],
     "edges": [
-      ["T_SPAWN", "A_YARD"], ["T_SPAWN", "ELBOW"], ["T_SPAWN", "B_RAMP"],
-      ["A_YARD", "A_MAIN"], ["A_MAIN", "A_SITE"], ["A_SITE", "DONUT"], ["A_SITE", "TEMPLE"],
-      ["A_SITE", "CT_A"], ["TEMPLE", "CT_A"], ["CT_A", "CT_SPAWN"], ["CT_SPAWN", "RED_ROOM"],
-      ["CT_SPAWN", "B_ALLEY"], ["ELBOW", "MID"], ["MID", "DONUT"], ["MID", "RED_ROOM"],
-      ["MID", "JAGUAR"], ["JAGUAR", "CAVE"], ["JAGUAR", "B_RAMP"], ["CAVE", "B_SITE"],
-      ["B_RAMP", "B_DOOR"], ["B_DOOR", "B_SITE"], ["B_DOOR", "B_LONG"], ["B_LONG", "B_SITE"],
-      ["B_SITE", "DARK_B"], ["B_SITE", "B_ALLEY"], ["DARK_B", "B_ALLEY"]
+      [
+        "T_SPAWN",
+        "A_YARD"
+      ],
+      [
+        "T_SPAWN",
+        "ELBOW"
+      ],
+      [
+        "T_SPAWN",
+        "B_RAMP"
+      ],
+      [
+        "A_YARD",
+        "A_MAIN"
+      ],
+      [
+        "A_MAIN",
+        "A_SITE"
+      ],
+      [
+        "A_SITE",
+        "DONUT"
+      ],
+      [
+        "A_SITE",
+        "TEMPLE"
+      ],
+      [
+        "A_SITE",
+        "CT_A"
+      ],
+      [
+        "TEMPLE",
+        "CT_A"
+      ],
+      [
+        "CT_A",
+        "CT_SPAWN"
+      ],
+      [
+        "CT_SPAWN",
+        "RED_ROOM"
+      ],
+      [
+        "CT_SPAWN",
+        "B_ALLEY"
+      ],
+      [
+        "ELBOW",
+        "MID"
+      ],
+      [
+        "MID",
+        "DONUT"
+      ],
+      [
+        "MID",
+        "RED_ROOM"
+      ],
+      [
+        "MID",
+        "JAGUAR"
+      ],
+      [
+        "JAGUAR",
+        "CAVE"
+      ],
+      [
+        "JAGUAR",
+        "B_RAMP"
+      ],
+      [
+        "CAVE",
+        "B_SITE"
+      ],
+      [
+        "B_RAMP",
+        "B_DOOR"
+      ],
+      [
+        "B_DOOR",
+        "B_SITE"
+      ],
+      [
+        "B_DOOR",
+        "B_LONG"
+      ],
+      [
+        "B_LONG",
+        "B_SITE"
+      ],
+      [
+        "B_SITE",
+        "DARK_B"
+      ],
+      [
+        "B_SITE",
+        "B_ALLEY"
+      ],
+      [
+        "DARK_B",
+        "B_ALLEY"
+      ],
+      [
+        "TOP_MID",
+        "MID"
+      ],
+      [
+        "TOP_MID",
+        "DONUT"
+      ],
+      [
+        "HOUSE",
+        "RED_ROOM"
+      ],
+      [
+        "HOUSE",
+        "TOP_MID"
+      ],
+      [
+        "WATER",
+        "T_SPAWN"
+      ],
+      [
+        "WATER",
+        "B_RAMP"
+      ],
+      [
+        "RUINS",
+        "B_RAMP"
+      ],
+      [
+        "RUINS",
+        "WATER"
+      ]
     ]
   },
   "de_anubis": {
     "callouts": [
-      {"id": "T_SPAWN", "name": "T SPAWN", "x": -180.0, "y": -1460.0, "z": 40.0, "floor": "all", "role": "spawn"},
-      {"id": "RUINS", "name": "RUINS", "x": -780.0, "y": -790.0, "z": 40.0, "floor": "all", "role": "choke"},
-      {"id": "B_MAIN", "name": "B MAIN", "x": -1080.0, "y": -160.0, "z": 40.0, "floor": "all", "role": "choke"},
-      {"id": "B_SITE", "name": "B SITE", "x": -1180.0, "y": 640.0, "z": 40.0, "floor": "all", "role": "site"},
-      {"id": "PALACE_B", "name": "PALACE", "x": -1640.0, "y": 980.0, "z": 40.0, "floor": "all", "role": "choke"},
-      {"id": "STREET", "name": "STREET", "x": -1140.0, "y": 1460.0, "z": 40.0, "floor": "all", "role": "choke"},
-      {"id": "CONNECTOR", "name": "CONNECTOR", "x": -620.0, "y": 480.0, "z": 0.0, "floor": "all", "role": "mid"},
-      {"id": "WATER", "name": "CANAL", "x": -180.0, "y": -140.0, "z": -100.0, "floor": "all", "role": "mid"},
-      {"id": "BRIDGE", "name": "BRIDGE", "x": 160.0, "y": -560.0, "z": 40.0, "floor": "all", "role": "mid"},
-      {"id": "MID", "name": "MID", "x": -160.0, "y": 720.0, "z": 40.0, "floor": "all", "role": "mid"},
-      {"id": "MID_DOORS", "name": "DOUBLE DOORS", "x": -220.0, "y": 1340.0, "z": 40.0, "floor": "all", "role": "mid"},
-      {"id": "CT_SPAWN", "name": "CT SPAWN", "x": -180.0, "y": 2120.0, "z": 40.0, "floor": "all", "role": "spawn"},
-      {"id": "A_MAIN", "name": "A MAIN", "x": 640.0, "y": 160.0, "z": 40.0, "floor": "all", "role": "choke"},
-      {"id": "BOAT", "name": "BOAT", "x": 580.0, "y": -440.0, "z": -60.0, "floor": "all", "role": "choke"},
-      {"id": "A_SITE", "name": "A SITE", "x": 780.0, "y": 1160.0, "z": 40.0, "floor": "all", "role": "site"},
-      {"id": "HEAVEN_A", "name": "HEAVEN", "x": 380.0, "y": 1460.0, "z": 120.0, "floor": "all", "role": "choke"},
-      {"id": "PLATEAU", "name": "PLATEAU", "x": 1180.0, "y": 1280.0, "z": 80.0, "floor": "all", "role": "choke"},
-      {"id": "CAMERA", "name": "CAMERA", "x": 320.0, "y": 1890.0, "z": 40.0, "floor": "all", "role": "choke"},
-      {"id": "ALLEY_B", "name": "B BACK", "x": -780.0, "y": 1690.0, "z": 40.0, "floor": "all", "role": "choke"}
+      {
+        "id": "T_SPAWN",
+        "name": "T SPAWN",
+        "x": -180.0,
+        "y": -1460.0,
+        "z": 40.0,
+        "floor": "all",
+        "role": "spawn"
+      },
+      {
+        "id": "RUINS",
+        "name": "RUINS",
+        "x": -780.0,
+        "y": -790.0,
+        "z": 40.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_MAIN",
+        "name": "B MAIN",
+        "x": -1080.0,
+        "y": -160.0,
+        "z": 40.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_SITE",
+        "name": "B SITE",
+        "x": -1180.0,
+        "y": 640.0,
+        "z": 40.0,
+        "floor": "all",
+        "role": "site"
+      },
+      {
+        "id": "PALACE_B",
+        "name": "PALACE",
+        "x": -1464.9,
+        "y": 718.0,
+        "z": 40.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "STREET",
+        "name": "STREET",
+        "x": -1140.0,
+        "y": 1460.0,
+        "z": 40.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "CONNECTOR",
+        "name": "CONNECTOR",
+        "x": -629.7,
+        "y": 248.2,
+        "z": 0.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "WATER",
+        "name": "CANAL",
+        "x": -180.0,
+        "y": -140.0,
+        "z": -100.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "BRIDGE",
+        "name": "BRIDGE",
+        "x": 174.2,
+        "y": -508.7,
+        "z": 40.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "MID",
+        "name": "MID",
+        "x": -160.0,
+        "y": 720.0,
+        "z": 40.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "MID_DOORS",
+        "name": "DOUBLE DOORS",
+        "x": -220.0,
+        "y": 1340.0,
+        "z": 40.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "CT_SPAWN",
+        "name": "CT SPAWN",
+        "x": -180.0,
+        "y": 2120.0,
+        "z": 40.0,
+        "floor": "all",
+        "role": "spawn"
+      },
+      {
+        "id": "A_MAIN",
+        "name": "A MAIN",
+        "x": 640.0,
+        "y": 160.0,
+        "z": 40.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "BOAT",
+        "name": "BOAT",
+        "x": 597.0,
+        "y": -613.1,
+        "z": -60.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "A_SITE",
+        "name": "A SITE",
+        "x": 1223.4,
+        "y": 1960.4,
+        "z": 40.0,
+        "floor": "all",
+        "role": "site"
+      },
+      {
+        "id": "HEAVEN_A",
+        "name": "HEAVEN",
+        "x": 380.0,
+        "y": 1460.0,
+        "z": 120.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "PLATEAU",
+        "name": "PLATEAU",
+        "x": 1468.7,
+        "y": 1151.3,
+        "z": 80.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "CAMERA",
+        "name": "CAMERA",
+        "x": 320.0,
+        "y": 1890.0,
+        "z": 40.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "ALLEY_B",
+        "name": "B BACK",
+        "x": -780.0,
+        "y": 1690.0,
+        "z": 40.0,
+        "floor": "all",
+        "role": "choke"
+      }
     ],
     "edges": [
-      ["T_SPAWN", "RUINS"], ["T_SPAWN", "BRIDGE"], ["T_SPAWN", "BOAT"],
-      ["RUINS", "B_MAIN"], ["RUINS", "WATER"], ["B_MAIN", "B_SITE"], ["B_SITE", "PALACE_B"],
-      ["B_SITE", "STREET"], ["B_SITE", "CONNECTOR"], ["PALACE_B", "STREET"], ["STREET", "ALLEY_B"],
-      ["ALLEY_B", "CT_SPAWN"], ["WATER", "CONNECTOR"], ["WATER", "BRIDGE"], ["WATER", "BOAT"],
-      ["BRIDGE", "MID"], ["MID", "MID_DOORS"], ["MID", "CONNECTOR"], ["MID_DOORS", "CT_SPAWN"],
-      ["MID_DOORS", "HEAVEN_A"], ["CT_SPAWN", "CAMERA"], ["CAMERA", "HEAVEN_A"], ["CAMERA", "A_SITE"],
-      ["BOAT", "A_MAIN"], ["A_MAIN", "A_SITE"], ["A_SITE", "HEAVEN_A"], ["A_SITE", "PLATEAU"]
+      [
+        "T_SPAWN",
+        "RUINS"
+      ],
+      [
+        "T_SPAWN",
+        "BRIDGE"
+      ],
+      [
+        "T_SPAWN",
+        "BOAT"
+      ],
+      [
+        "RUINS",
+        "B_MAIN"
+      ],
+      [
+        "RUINS",
+        "WATER"
+      ],
+      [
+        "B_MAIN",
+        "B_SITE"
+      ],
+      [
+        "B_SITE",
+        "PALACE_B"
+      ],
+      [
+        "B_SITE",
+        "STREET"
+      ],
+      [
+        "B_SITE",
+        "CONNECTOR"
+      ],
+      [
+        "PALACE_B",
+        "STREET"
+      ],
+      [
+        "STREET",
+        "ALLEY_B"
+      ],
+      [
+        "ALLEY_B",
+        "CT_SPAWN"
+      ],
+      [
+        "WATER",
+        "CONNECTOR"
+      ],
+      [
+        "WATER",
+        "BRIDGE"
+      ],
+      [
+        "WATER",
+        "BOAT"
+      ],
+      [
+        "BRIDGE",
+        "MID"
+      ],
+      [
+        "MID",
+        "MID_DOORS"
+      ],
+      [
+        "MID",
+        "CONNECTOR"
+      ],
+      [
+        "MID_DOORS",
+        "CT_SPAWN"
+      ],
+      [
+        "MID_DOORS",
+        "HEAVEN_A"
+      ],
+      [
+        "CT_SPAWN",
+        "CAMERA"
+      ],
+      [
+        "CAMERA",
+        "HEAVEN_A"
+      ],
+      [
+        "CAMERA",
+        "A_SITE"
+      ],
+      [
+        "BOAT",
+        "A_MAIN"
+      ],
+      [
+        "A_MAIN",
+        "A_SITE"
+      ],
+      [
+        "A_SITE",
+        "HEAVEN_A"
+      ],
+      [
+        "A_SITE",
+        "PLATEAU"
+      ]
     ]
   },
   "de_overpass": {
     "callouts": [
-      {"id": "T_SPAWN", "name": "T SPAWN", "x": -1460.0, "y": -2920.0, "z": 400.0, "floor": "all", "role": "spawn"},
-      {"id": "FOUNTAIN", "name": "FOUNTAIN", "x": -2240.0, "y": -1860.0, "z": 440.0, "floor": "all", "role": "mid"},
-      {"id": "PLAYGROUND", "name": "PLAYGROUND", "x": -3180.0, "y": -1520.0, "z": 480.0, "floor": "all", "role": "choke"},
-      {"id": "LONG_A", "name": "LONG A", "x": -3420.0, "y": -440.0, "z": 480.0, "floor": "all", "role": "choke"},
-      {"id": "BATHROOMS", "name": "TOILETS", "x": -2640.0, "y": -560.0, "z": 480.0, "floor": "all", "role": "choke"},
-      {"id": "CONNECTOR", "name": "CONNECTOR", "x": -1720.0, "y": -1180.0, "z": 320.0, "floor": "all", "role": "mid"},
-      {"id": "A_SITE", "name": "A SITE", "x": -2420.0, "y": 560.0, "z": 480.0, "floor": "all", "role": "site"},
-      {"id": "BANK", "name": "BANK", "x": -2680.0, "y": 1180.0, "z": 480.0, "floor": "all", "role": "choke"},
-      {"id": "DUMPSTER", "name": "TRUCK", "x": -2120.0, "y": 890.0, "z": 480.0, "floor": "all", "role": "choke"},
-      {"id": "CT_SPAWN", "name": "CT SPAWN", "x": -2140.0, "y": 100.0, "z": 340.0, "floor": "all", "role": "spawn"},
-      {"id": "MONSTER", "name": "MONSTER", "x": -820.0, "y": -1420.0, "z": 120.0, "floor": "all", "role": "choke"},
-      {"id": "SHORT_B", "name": "B SHORT", "x": -1120.0, "y": -640.0, "z": 120.0, "floor": "all", "role": "choke"},
-      {"id": "WATER", "name": "WATER", "x": -1160.0, "y": -1080.0, "z": 100.0, "floor": "all", "role": "choke"},
-      {"id": "B_SITE", "name": "B SITE", "x": -1180.0, "y": 140.0, "z": 120.0, "floor": "all", "role": "site"},
-      {"id": "HEAVEN_B", "name": "HEAVEN", "x": -1640.0, "y": 320.0, "z": 260.0, "floor": "all", "role": "choke"},
-      {"id": "BRIDGE", "name": "BRIDGE", "x": -1520.0, "y": -120.0, "z": 140.0, "floor": "all", "role": "choke"},
-      {"id": "ABC", "name": "GRAFFITI", "x": -1660.0, "y": 540.0, "z": 140.0, "floor": "all", "role": "choke"},
-      {"id": "PARTY", "name": "BALLOONS", "x": -2640.0, "y": -1280.0, "z": 480.0, "floor": "all", "role": "mid"}
+      {
+        "id": "T_SPAWN",
+        "name": "T SPAWN",
+        "x": -1347.0,
+        "y": -3185.0,
+        "z": 400.0,
+        "floor": "all",
+        "role": "spawn"
+      },
+      {
+        "id": "FOUNTAIN",
+        "name": "FOUNTAIN",
+        "x": -2240.0,
+        "y": -1860.0,
+        "z": 440.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "PLAYGROUND",
+        "name": "PLAYGROUND",
+        "x": -3180.0,
+        "y": -1520.0,
+        "z": 480.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "LONG_A",
+        "name": "LONG A",
+        "x": -3635.0,
+        "y": -507.0,
+        "z": 480.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "BATHROOMS",
+        "name": "TOILETS",
+        "x": -2751.0,
+        "y": -897.0,
+        "z": 480.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "CONNECTOR",
+        "name": "CONNECTOR",
+        "x": -1720.0,
+        "y": -1180.0,
+        "z": 320.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "A_SITE",
+        "name": "A SITE",
+        "x": -2420.0,
+        "y": 560.0,
+        "z": 480.0,
+        "floor": "all",
+        "role": "site"
+      },
+      {
+        "id": "BANK",
+        "name": "BANK",
+        "x": -2439.0,
+        "y": 1417.0,
+        "z": 480.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "DUMPSTER",
+        "name": "TRUCK",
+        "x": -2120.0,
+        "y": 890.0,
+        "z": 480.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "CT_SPAWN",
+        "name": "CT SPAWN",
+        "x": -1997.0,
+        "y": 221.0,
+        "z": 340.0,
+        "floor": "all",
+        "role": "spawn"
+      },
+      {
+        "id": "MONSTER",
+        "name": "MONSTER",
+        "x": -820.0,
+        "y": -1420.0,
+        "z": 120.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "SHORT_B",
+        "name": "B SHORT",
+        "x": -1120.0,
+        "y": -640.0,
+        "z": 120.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "WATER",
+        "name": "WATER",
+        "x": -1035.0,
+        "y": -949.0,
+        "z": 100.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_SITE",
+        "name": "B SITE",
+        "x": -1180.0,
+        "y": 140.0,
+        "z": 120.0,
+        "floor": "all",
+        "role": "site"
+      },
+      {
+        "id": "HEAVEN_B",
+        "name": "HEAVEN",
+        "x": -1555.0,
+        "y": 299.0,
+        "z": 260.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "BRIDGE",
+        "name": "BRIDGE",
+        "x": -1520.0,
+        "y": -120.0,
+        "z": 140.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "ABC",
+        "name": "GRAFFITI",
+        "x": -1747.4,
+        "y": 574.6,
+        "z": 140.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "PARTY",
+        "name": "BALLOONS",
+        "x": -2640.0,
+        "y": -1280.0,
+        "z": 480.0,
+        "floor": "all",
+        "role": "mid"
+      }
     ],
     "edges": [
-      ["T_SPAWN", "FOUNTAIN"], ["T_SPAWN", "MONSTER"], ["FOUNTAIN", "PLAYGROUND"], ["FOUNTAIN", "PARTY"],
-      ["FOUNTAIN", "CONNECTOR"], ["PLAYGROUND", "LONG_A"], ["PLAYGROUND", "PARTY"], ["PARTY", "BATHROOMS"],
-      ["LONG_A", "A_SITE"], ["BATHROOMS", "A_SITE"], ["A_SITE", "BANK"], ["A_SITE", "DUMPSTER"],
-      ["BANK", "CT_SPAWN"], ["DUMPSTER", "CT_SPAWN"], ["CT_SPAWN", "HEAVEN_B"], ["CT_SPAWN", "ABC"],
-      ["CONNECTOR", "WATER"], ["MONSTER", "B_SITE"], ["MONSTER", "WATER"], ["WATER", "SHORT_B"],
-      ["SHORT_B", "B_SITE"], ["B_SITE", "BRIDGE"], ["B_SITE", "HEAVEN_B"], ["B_SITE", "ABC"], ["BRIDGE", "CT_SPAWN"]
+      [
+        "T_SPAWN",
+        "FOUNTAIN"
+      ],
+      [
+        "T_SPAWN",
+        "MONSTER"
+      ],
+      [
+        "FOUNTAIN",
+        "PLAYGROUND"
+      ],
+      [
+        "FOUNTAIN",
+        "PARTY"
+      ],
+      [
+        "FOUNTAIN",
+        "CONNECTOR"
+      ],
+      [
+        "PLAYGROUND",
+        "LONG_A"
+      ],
+      [
+        "PLAYGROUND",
+        "PARTY"
+      ],
+      [
+        "PARTY",
+        "BATHROOMS"
+      ],
+      [
+        "LONG_A",
+        "A_SITE"
+      ],
+      [
+        "BATHROOMS",
+        "A_SITE"
+      ],
+      [
+        "A_SITE",
+        "BANK"
+      ],
+      [
+        "A_SITE",
+        "DUMPSTER"
+      ],
+      [
+        "BANK",
+        "CT_SPAWN"
+      ],
+      [
+        "DUMPSTER",
+        "CT_SPAWN"
+      ],
+      [
+        "CT_SPAWN",
+        "HEAVEN_B"
+      ],
+      [
+        "CT_SPAWN",
+        "ABC"
+      ],
+      [
+        "CONNECTOR",
+        "WATER"
+      ],
+      [
+        "MONSTER",
+        "B_SITE"
+      ],
+      [
+        "MONSTER",
+        "WATER"
+      ],
+      [
+        "WATER",
+        "SHORT_B"
+      ],
+      [
+        "SHORT_B",
+        "B_SITE"
+      ],
+      [
+        "B_SITE",
+        "BRIDGE"
+      ],
+      [
+        "B_SITE",
+        "HEAVEN_B"
+      ],
+      [
+        "B_SITE",
+        "ABC"
+      ],
+      [
+        "BRIDGE",
+        "CT_SPAWN"
+      ]
     ]
   },
   "de_train": {
     "callouts": [
-      {"id": "T_SPAWN", "name": "T SPAWN", "x": -1720.0, "y": 1160.0, "z": -120.0, "floor": "all", "role": "spawn"},
-      {"id": "T_MAIN", "name": "A MAIN", "x": -620.0, "y": 480.0, "z": -160.0, "floor": "all", "role": "choke"},
-      {"id": "IVY", "name": "IVY", "x": 120.0, "y": 1260.0, "z": -160.0, "floor": "all", "role": "choke"},
-      {"id": "POPDOG", "name": "POPDOG", "x": -620.0, "y": -280.0, "z": -240.0, "floor": "all", "role": "mid"},
-      {"id": "A_SITE", "name": "A SITE", "x": 180.0, "y": 240.0, "z": -180.0, "floor": "all", "role": "site"},
-      {"id": "ELECTRIC", "name": "E-BOX", "x": -180.0, "y": -220.0, "z": -180.0, "floor": "all", "role": "mid"},
-      {"id": "CONNECTOR", "name": "Z CONNECTOR", "x": 420.0, "y": -540.0, "z": -180.0, "floor": "all", "role": "mid"},
-      {"id": "HELL", "name": "HELL", "x": 960.0, "y": 540.0, "z": -180.0, "floor": "all", "role": "choke"},
-      {"id": "OLD_BOMB", "name": "OLD BOMB", "x": 760.0, "y": 980.0, "z": -180.0, "floor": "all", "role": "choke"},
-      {"id": "CT_SPAWN", "name": "CT SPAWN", "x": 1340.0, "y": -320.0, "z": -180.0, "floor": "all", "role": "spawn"},
-      {"id": "UPPER_B", "name": "B UPPER", "x": -660.0, "y": -980.0, "z": -120.0, "floor": "upper", "role": "choke"},
-      {"id": "LOWER_B", "name": "B LOWER", "x": -520.0, "y": -1320.0, "z": -280.0, "floor": "lower", "role": "choke"},
-      {"id": "B_SITE", "name": "B SITE", "x": 220.0, "y": -1280.0, "z": -240.0, "floor": "all", "role": "site"},
-      {"id": "OIL", "name": "OIL", "x": 680.0, "y": -1420.0, "z": -240.0, "floor": "all", "role": "choke"},
-      {"id": "B_RAMPS", "name": "B RAMPS", "x": 960.0, "y": -980.0, "z": -220.0, "floor": "all", "role": "choke"},
-      {"id": "ALLEY", "name": "T ALLEY", "x": -1160.0, "y": 980.0, "z": -140.0, "floor": "all", "role": "choke"},
-      {"id": "BROWN_HALLS", "name": "HALLS", "x": -1080.0, "y": -440.0, "z": -160.0, "floor": "all", "role": "choke"},
-      {"id": "SANDWICH", "name": "SANDWICH", "x": 420.0, "y": 480.0, "z": -180.0, "floor": "all", "role": "choke"}
+      {
+        "id": "T_SPAWN",
+        "name": "T SPAWN",
+        "x": -1720.0,
+        "y": 1160.0,
+        "z": -120.0,
+        "floor": "all",
+        "role": "spawn"
+      },
+      {
+        "id": "T_MAIN",
+        "name": "A MAIN",
+        "x": -620.0,
+        "y": 480.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "IVY",
+        "name": "IVY",
+        "x": 120.0,
+        "y": 1260.0,
+        "z": -160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "POPDOG",
+        "name": "POPDOG",
+        "x": -620.0,
+        "y": -280.0,
+        "z": -240.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "A_SITE",
+        "name": "A SITE",
+        "x": 180.0,
+        "y": 240.0,
+        "z": -180.0,
+        "floor": "all",
+        "role": "site"
+      },
+      {
+        "id": "ELECTRIC",
+        "name": "E-BOX",
+        "x": -180.0,
+        "y": -220.0,
+        "z": -180.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "CONNECTOR",
+        "name": "Z CONNECTOR",
+        "x": 304.5,
+        "y": -534.5,
+        "z": -180.0,
+        "floor": "all",
+        "role": "mid"
+      },
+      {
+        "id": "HELL",
+        "name": "HELL",
+        "x": 960.0,
+        "y": 540.0,
+        "z": -180.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "OLD_BOMB",
+        "name": "OLD BOMB",
+        "x": 1080.1,
+        "y": 1016.7,
+        "z": -180.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "CT_SPAWN",
+        "name": "CT SPAWN",
+        "x": 1284.2,
+        "y": -126.3,
+        "z": -180.0,
+        "floor": "all",
+        "role": "spawn"
+      },
+      {
+        "id": "UPPER_B",
+        "name": "B UPPER",
+        "x": -389.4,
+        "y": -942.7,
+        "z": -120.0,
+        "floor": "upper",
+        "role": "choke"
+      },
+      {
+        "id": "LOWER_B",
+        "name": "B LOWER",
+        "x": -267.0,
+        "y": -1677.5,
+        "z": -280.0,
+        "floor": "lower",
+        "role": "choke"
+      },
+      {
+        "id": "B_SITE",
+        "name": "B SITE",
+        "x": 220.0,
+        "y": -1280.0,
+        "z": -240.0,
+        "floor": "all",
+        "role": "site"
+      },
+      {
+        "id": "OIL",
+        "name": "OIL",
+        "x": 680.0,
+        "y": -1420.0,
+        "z": -240.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "B_RAMPS",
+        "name": "B RAMPS",
+        "x": 960.0,
+        "y": -980.0,
+        "z": -220.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "ALLEY",
+        "name": "T ALLEY",
+        "x": -920.1,
+        "y": 853.4,
+        "z": -140.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "BROWN_HALLS",
+        "name": "HALLS",
+        "x": -1209.9,
+        "y": -387.6,
+        "z": -160.0,
+        "floor": "all",
+        "role": "choke"
+      },
+      {
+        "id": "SANDWICH",
+        "name": "SANDWICH",
+        "x": 420.0,
+        "y": 480.0,
+        "z": -180.0,
+        "floor": "all",
+        "role": "choke"
+      }
     ],
     "edges": [
-      ["T_SPAWN", "ALLEY"], ["T_SPAWN", "BROWN_HALLS"], ["ALLEY", "IVY"], ["ALLEY", "T_MAIN"],
-      ["T_MAIN", "A_SITE"], ["IVY", "OLD_BOMB"], ["OLD_BOMB", "A_SITE"], ["OLD_BOMB", "HELL"],
-      ["A_SITE", "SANDWICH"], ["A_SITE", "ELECTRIC"], ["A_SITE", "CONNECTOR"], ["SANDWICH", "HELL"],
-      ["HELL", "CT_SPAWN"], ["BROWN_HALLS", "POPDOG"], ["BROWN_HALLS", "UPPER_B"], ["BROWN_HALLS", "LOWER_B"],
-      ["POPDOG", "ELECTRIC"], ["ELECTRIC", "CONNECTOR"], ["CONNECTOR", "B_SITE"], ["CONNECTOR", "CT_SPAWN"],
-      ["UPPER_B", "B_SITE"], ["LOWER_B", "B_SITE"], ["B_SITE", "OIL"], ["OIL", "B_RAMPS"], ["B_RAMPS", "CT_SPAWN"]
+      [
+        "T_SPAWN",
+        "ALLEY"
+      ],
+      [
+        "T_SPAWN",
+        "BROWN_HALLS"
+      ],
+      [
+        "ALLEY",
+        "IVY"
+      ],
+      [
+        "ALLEY",
+        "T_MAIN"
+      ],
+      [
+        "T_MAIN",
+        "A_SITE"
+      ],
+      [
+        "IVY",
+        "OLD_BOMB"
+      ],
+      [
+        "OLD_BOMB",
+        "A_SITE"
+      ],
+      [
+        "OLD_BOMB",
+        "HELL"
+      ],
+      [
+        "A_SITE",
+        "SANDWICH"
+      ],
+      [
+        "A_SITE",
+        "ELECTRIC"
+      ],
+      [
+        "A_SITE",
+        "CONNECTOR"
+      ],
+      [
+        "SANDWICH",
+        "HELL"
+      ],
+      [
+        "HELL",
+        "CT_SPAWN"
+      ],
+      [
+        "BROWN_HALLS",
+        "POPDOG"
+      ],
+      [
+        "BROWN_HALLS",
+        "UPPER_B"
+      ],
+      [
+        "BROWN_HALLS",
+        "LOWER_B"
+      ],
+      [
+        "POPDOG",
+        "ELECTRIC"
+      ],
+      [
+        "ELECTRIC",
+        "CONNECTOR"
+      ],
+      [
+        "CONNECTOR",
+        "B_SITE"
+      ],
+      [
+        "CONNECTOR",
+        "CT_SPAWN"
+      ],
+      [
+        "UPPER_B",
+        "B_SITE"
+      ],
+      [
+        "LOWER_B",
+        "B_SITE"
+      ],
+      [
+        "B_SITE",
+        "OIL"
+      ],
+      [
+        "OIL",
+        "B_RAMPS"
+      ],
+      [
+        "B_RAMPS",
+        "CT_SPAWN"
+      ]
+    ]
+  },
+  "de_cache": {
+    "callouts": [
+      {
+        "id": "T_SPAWN",
+        "name": "T SPAWN",
+        "x": 2860.0,
+        "y": 420.0,
+        "floor": "all",
+        "zone": "T_SIDE"
+      },
+      {
+        "id": "A_MAIN",
+        "name": "A MAIN",
+        "x": 980.0,
+        "y": 1460.0,
+        "floor": "all",
+        "zone": "A_SITE"
+      },
+      {
+        "id": "SQUEAKY",
+        "name": "SQUEAKY",
+        "x": 1180.0,
+        "y": 2120.0,
+        "floor": "all",
+        "zone": "A_SITE"
+      },
+      {
+        "id": "A_SITE",
+        "name": "A SITE",
+        "x": 180.0,
+        "y": 1760.0,
+        "floor": "all",
+        "zone": "A_SITE",
+        "is_bombsite": "A"
+      },
+      {
+        "id": "QUAD",
+        "name": "QUAD",
+        "x": -180.0,
+        "y": 2160.0,
+        "floor": "all",
+        "zone": "A_SITE"
+      },
+      {
+        "id": "FORKLIFT",
+        "name": "FORKLIFT",
+        "x": 280.0,
+        "y": 1240.0,
+        "floor": "all",
+        "zone": "A_SITE"
+      },
+      {
+        "id": "HIGHWAY",
+        "name": "HIGHWAY",
+        "x": -340.0,
+        "y": 1020.0,
+        "floor": "all",
+        "zone": "MID"
+      },
+      {
+        "id": "TRUCK",
+        "name": "TRUCK",
+        "x": -620.0,
+        "y": 1680.0,
+        "floor": "all",
+        "zone": "CT_SIDE"
+      },
+      {
+        "id": "MID",
+        "name": "MID",
+        "x": 620.0,
+        "y": 480.0,
+        "floor": "all",
+        "zone": "MID"
+      },
+      {
+        "id": "BOOST",
+        "name": "BOOST",
+        "x": 960.0,
+        "y": 820.0,
+        "floor": "all",
+        "zone": "MID"
+      },
+      {
+        "id": "Z_CONNECTOR",
+        "name": "Z CONNECTOR",
+        "x": -380.0,
+        "y": 420.0,
+        "floor": "all",
+        "zone": "MID"
+      },
+      {
+        "id": "VENT",
+        "name": "VENT",
+        "x": 420.0,
+        "y": -240.0,
+        "floor": "all",
+        "zone": "MID"
+      },
+      {
+        "id": "CHECKERS",
+        "name": "CHECKERS",
+        "x": 260.0,
+        "y": -780.0,
+        "floor": "all",
+        "zone": "B_SITE"
+      },
+      {
+        "id": "SUNROOM",
+        "name": "SUNROOM",
+        "x": 1120.0,
+        "y": -1180.0,
+        "floor": "all",
+        "zone": "B_SITE"
+      },
+      {
+        "id": "B_MAIN",
+        "name": "B MAIN",
+        "x": 920.0,
+        "y": -780.0,
+        "floor": "all",
+        "zone": "B_SITE"
+      },
+      {
+        "id": "B_SITE",
+        "name": "B SITE",
+        "x": -180.0,
+        "y": -1160.0,
+        "floor": "all",
+        "zone": "B_SITE",
+        "is_bombsite": "B"
+      },
+      {
+        "id": "HEAVEN",
+        "name": "HEAVEN",
+        "x": -640.0,
+        "y": -840.0,
+        "floor": "all",
+        "zone": "B_SITE"
+      },
+      {
+        "id": "CT_SPAWN",
+        "name": "CT SPAWN",
+        "x": -1180.0,
+        "y": 320.0,
+        "floor": "all",
+        "zone": "CT_SIDE"
+      }
+    ],
+    "edges": [
+      [
+        "T_SPAWN",
+        "MID"
+      ],
+      [
+        "T_SPAWN",
+        "A_MAIN"
+      ],
+      [
+        "T_SPAWN",
+        "B_MAIN"
+      ],
+      [
+        "A_MAIN",
+        "A_SITE"
+      ],
+      [
+        "A_MAIN",
+        "SQUEAKY"
+      ],
+      [
+        "SQUEAKY",
+        "A_SITE"
+      ],
+      [
+        "A_SITE",
+        "QUAD"
+      ],
+      [
+        "A_SITE",
+        "FORKLIFT"
+      ],
+      [
+        "FORKLIFT",
+        "HIGHWAY"
+      ],
+      [
+        "QUAD",
+        "TRUCK"
+      ],
+      [
+        "TRUCK",
+        "CT_SPAWN"
+      ],
+      [
+        "HIGHWAY",
+        "Z_CONNECTOR"
+      ],
+      [
+        "MID",
+        "BOOST"
+      ],
+      [
+        "MID",
+        "Z_CONNECTOR"
+      ],
+      [
+        "MID",
+        "VENT"
+      ],
+      [
+        "VENT",
+        "CHECKERS"
+      ],
+      [
+        "CHECKERS",
+        "B_SITE"
+      ],
+      [
+        "B_MAIN",
+        "CHECKERS"
+      ],
+      [
+        "B_MAIN",
+        "SUNROOM"
+      ],
+      [
+        "B_MAIN",
+        "B_SITE"
+      ],
+      [
+        "B_SITE",
+        "HEAVEN"
+      ],
+      [
+        "HEAVEN",
+        "CT_SPAWN"
+      ],
+      [
+        "Z_CONNECTOR",
+        "CT_SPAWN"
+      ]
+    ]
+  },
+  "de_cbble": {
+    "callouts": [
+      {
+        "id": "T_SPAWN",
+        "name": "T SPAWN",
+        "x": -2240.0,
+        "y": -1620.0,
+        "floor": "all",
+        "zone": "T_SIDE"
+      },
+      {
+        "id": "LONG_A",
+        "name": "LONG A",
+        "x": -2680.0,
+        "y": -240.0,
+        "floor": "all",
+        "zone": "A_SITE"
+      },
+      {
+        "id": "A_SITE",
+        "name": "A SITE",
+        "x": -2120.0,
+        "y": 1460.0,
+        "floor": "all",
+        "zone": "A_SITE",
+        "is_bombsite": "A"
+      },
+      {
+        "id": "MID",
+        "name": "MID",
+        "x": -1520.0,
+        "y": 240.0,
+        "floor": "all",
+        "zone": "MID"
+      },
+      {
+        "id": "CONNECTOR",
+        "name": "CONNECTOR",
+        "x": -1280.0,
+        "y": 1120.0,
+        "floor": "all",
+        "zone": "MID"
+      },
+      {
+        "id": "DROP",
+        "name": "DROP",
+        "x": -620.0,
+        "y": 380.0,
+        "floor": "all",
+        "zone": "B_SITE"
+      },
+      {
+        "id": "STATUE",
+        "name": "STATUE",
+        "x": -480.0,
+        "y": 1340.0,
+        "floor": "all",
+        "zone": "B_SITE"
+      },
+      {
+        "id": "B_PLAT",
+        "name": "B PLAT",
+        "x": -120.0,
+        "y": -540.0,
+        "floor": "all",
+        "zone": "B_SITE"
+      },
+      {
+        "id": "B_SITE",
+        "name": "B SITE",
+        "x": 380.0,
+        "y": 420.0,
+        "floor": "all",
+        "zone": "B_SITE",
+        "is_bombsite": "B"
+      },
+      {
+        "id": "BROKEN_WALL",
+        "name": "BROKEN WALL",
+        "x": 640.0,
+        "y": 820.0,
+        "floor": "all",
+        "zone": "B_SITE"
+      },
+      {
+        "id": "CHICKEN_COOP",
+        "name": "CHICKEN COOP",
+        "x": 860.0,
+        "y": 1420.0,
+        "floor": "all",
+        "zone": "B_SITE"
+      },
+      {
+        "id": "DANGER",
+        "name": "DANGER",
+        "x": -1040.0,
+        "y": -880.0,
+        "floor": "all",
+        "zone": "T_SIDE"
+      },
+      {
+        "id": "CT_SPAWN",
+        "name": "CT SPAWN",
+        "x": -1180.0,
+        "y": 2080.0,
+        "floor": "all",
+        "zone": "CT_SIDE"
+      }
+    ],
+    "edges": [
+      [
+        "T_SPAWN",
+        "LONG_A"
+      ],
+      [
+        "T_SPAWN",
+        "MID"
+      ],
+      [
+        "T_SPAWN",
+        "DANGER"
+      ],
+      [
+        "LONG_A",
+        "A_SITE"
+      ],
+      [
+        "MID",
+        "CONNECTOR"
+      ],
+      [
+        "MID",
+        "DROP"
+      ],
+      [
+        "CONNECTOR",
+        "A_SITE"
+      ],
+      [
+        "CONNECTOR",
+        "CT_SPAWN"
+      ],
+      [
+        "A_SITE",
+        "CT_SPAWN"
+      ],
+      [
+        "DANGER",
+        "B_PLAT"
+      ],
+      [
+        "B_PLAT",
+        "B_SITE"
+      ],
+      [
+        "DROP",
+        "B_SITE"
+      ],
+      [
+        "B_SITE",
+        "STATUE"
+      ],
+      [
+        "B_SITE",
+        "BROKEN_WALL"
+      ],
+      [
+        "BROKEN_WALL",
+        "CHICKEN_COOP"
+      ],
+      [
+        "STATUE",
+        "CT_SPAWN"
+      ],
+      [
+        "CHICKEN_COOP",
+        "CT_SPAWN"
+      ]
+    ]
+  },
+  "de_tuscan": {
+    "callouts": [
+      {
+        "id": "T_SPAWN",
+        "name": "T SPAWN",
+        "x": -480.0,
+        "y": -1680.0,
+        "floor": "all",
+        "zone": "T_SIDE"
+      },
+      {
+        "id": "MID",
+        "name": "MID",
+        "x": -180.0,
+        "y": -120.0,
+        "floor": "all",
+        "zone": "MID"
+      },
+      {
+        "id": "CATWALK",
+        "name": "CATWALK",
+        "x": 620.0,
+        "y": 120.0,
+        "floor": "all",
+        "zone": "A_SITE"
+      },
+      {
+        "id": "A_SITE",
+        "name": "A SITE",
+        "x": 1120.0,
+        "y": 980.0,
+        "floor": "all",
+        "zone": "A_SITE",
+        "is_bombsite": "A"
+      },
+      {
+        "id": "SEWERS",
+        "name": "SEWERS",
+        "x": -620.0,
+        "y": -540.0,
+        "floor": "all",
+        "zone": "MID"
+      },
+      {
+        "id": "B_MAIN",
+        "name": "B MAIN",
+        "x": -1320.0,
+        "y": 240.0,
+        "floor": "all",
+        "zone": "B_SITE"
+      },
+      {
+        "id": "B_SITE",
+        "name": "B SITE",
+        "x": -1080.0,
+        "y": 1140.0,
+        "floor": "all",
+        "zone": "B_SITE",
+        "is_bombsite": "B"
+      },
+      {
+        "id": "CT_SPAWN",
+        "name": "CT SPAWN",
+        "x": 120.0,
+        "y": 1480.0,
+        "floor": "all",
+        "zone": "CT_SIDE"
+      }
+    ],
+    "edges": [
+      [
+        "T_SPAWN",
+        "MID"
+      ],
+      [
+        "T_SPAWN",
+        "SEWERS"
+      ],
+      [
+        "T_SPAWN",
+        "B_MAIN"
+      ],
+      [
+        "MID",
+        "CATWALK"
+      ],
+      [
+        "CATWALK",
+        "A_SITE"
+      ],
+      [
+        "A_SITE",
+        "CT_SPAWN"
+      ],
+      [
+        "SEWERS",
+        "B_SITE"
+      ],
+      [
+        "B_MAIN",
+        "B_SITE"
+      ],
+      [
+        "B_SITE",
+        "CT_SPAWN"
+      ],
+      [
+        "MID",
+        "CT_SPAWN"
+      ]
+    ]
+  },
+  "de_office": {
+    "callouts": [
+      {
+        "id": "CT_SPAWN",
+        "name": "CT SPAWN",
+        "x": -1020.0,
+        "y": -1420.0,
+        "floor": "all",
+        "zone": "CT_SIDE"
+      },
+      {
+        "id": "COURTYARD",
+        "name": "COURTYARD",
+        "x": -480.0,
+        "y": -820.0,
+        "floor": "all",
+        "zone": "MID"
+      },
+      {
+        "id": "GARAGE",
+        "name": "GARAGE",
+        "x": 380.0,
+        "y": -920.0,
+        "floor": "all",
+        "zone": "MID"
+      },
+      {
+        "id": "FRONT_OFFICE",
+        "name": "FRONT OFFICE",
+        "x": -220.0,
+        "y": 180.0,
+        "floor": "all",
+        "zone": "MID"
+      },
+      {
+        "id": "LONG_HALL",
+        "name": "LONG HALL",
+        "x": 680.0,
+        "y": 240.0,
+        "floor": "all",
+        "zone": "A_SITE"
+      },
+      {
+        "id": "PAPER",
+        "name": "PAPER",
+        "x": 1120.0,
+        "y": 480.0,
+        "floor": "all",
+        "zone": "A_SITE"
+      },
+      {
+        "id": "PROJECTOR",
+        "name": "PROJECTOR",
+        "x": 420.0,
+        "y": 1020.0,
+        "floor": "all",
+        "zone": "A_SITE",
+        "is_bombsite": "A"
+      },
+      {
+        "id": "T_SPAWN",
+        "name": "T SPAWN",
+        "x": 1180.0,
+        "y": 1080.0,
+        "floor": "all",
+        "zone": "T_SIDE",
+        "is_bombsite": "B"
+      }
+    ],
+    "edges": [
+      [
+        "CT_SPAWN",
+        "COURTYARD"
+      ],
+      [
+        "CT_SPAWN",
+        "GARAGE"
+      ],
+      [
+        "COURTYARD",
+        "FRONT_OFFICE"
+      ],
+      [
+        "GARAGE",
+        "LONG_HALL"
+      ],
+      [
+        "FRONT_OFFICE",
+        "PROJECTOR"
+      ],
+      [
+        "LONG_HALL",
+        "PAPER"
+      ],
+      [
+        "PAPER",
+        "T_SPAWN"
+      ],
+      [
+        "PROJECTOR",
+        "T_SPAWN"
+      ]
+    ]
+  },
+  "de_italy": {
+    "callouts": [
+      {
+        "id": "CT_SPAWN",
+        "name": "CT SPAWN",
+        "x": -620.0,
+        "y": -1480.0,
+        "floor": "all",
+        "zone": "CT_SIDE"
+      },
+      {
+        "id": "MARKET",
+        "name": "MARKET",
+        "x": -240.0,
+        "y": -420.0,
+        "floor": "all",
+        "zone": "MID"
+      },
+      {
+        "id": "LONG_HALL",
+        "name": "LONG HALL",
+        "x": 620.0,
+        "y": -280.0,
+        "floor": "all",
+        "zone": "MID"
+      },
+      {
+        "id": "APARTMENTS",
+        "name": "APARTMENTS",
+        "x": -980.0,
+        "y": 320.0,
+        "floor": "all",
+        "zone": "B_SITE"
+      },
+      {
+        "id": "MID",
+        "name": "MID",
+        "x": -120.0,
+        "y": 480.0,
+        "floor": "all",
+        "zone": "MID"
+      },
+      {
+        "id": "T_BRIDGE",
+        "name": "T BRIDGE",
+        "x": 380.0,
+        "y": 1120.0,
+        "floor": "all",
+        "zone": "A_SITE",
+        "is_bombsite": "A"
+      },
+      {
+        "id": "HOSTAGE_HOUSE",
+        "name": "HOSTAGE HOUSE",
+        "x": -240.0,
+        "y": 1620.0,
+        "floor": "all",
+        "zone": "T_SIDE",
+        "is_bombsite": "B"
+      },
+      {
+        "id": "T_SPAWN",
+        "name": "T SPAWN",
+        "x": -480.0,
+        "y": 1820.0,
+        "floor": "all",
+        "zone": "T_SIDE"
+      }
+    ],
+    "edges": [
+      [
+        "CT_SPAWN",
+        "MARKET"
+      ],
+      [
+        "CT_SPAWN",
+        "LONG_HALL"
+      ],
+      [
+        "MARKET",
+        "APARTMENTS"
+      ],
+      [
+        "MARKET",
+        "MID"
+      ],
+      [
+        "LONG_HALL",
+        "T_BRIDGE"
+      ],
+      [
+        "APARTMENTS",
+        "HOSTAGE_HOUSE"
+      ],
+      [
+        "MID",
+        "HOSTAGE_HOUSE"
+      ],
+      [
+        "T_BRIDGE",
+        "HOSTAGE_HOUSE"
+      ],
+      [
+        "HOSTAGE_HOUSE",
+        "T_SPAWN"
+      ]
     ]
   }
 }

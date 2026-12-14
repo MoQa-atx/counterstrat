@@ -125,9 +125,14 @@ _COMPETITIVE_MAPS: tuple[tuple[str, str], ...] = (
     ("de_anubis", "Anubis"),
     ("de_overpass", "Overpass"),
     ("de_train", "Train"),
+    ("de_cache", "Cache"),
+    ("de_cbble", "Cobblestone"),
+    ("de_tuscan", "Tuscan"),
+    ("de_office", "Office"),
+    ("de_italy", "Italy"),
 )
 
-_MENU_FEATURED_MAPS: tuple[tuple[str, str], ...] = _COMPETITIVE_MAPS[:7]
+_MENU_FEATURED_MAPS: tuple[tuple[str, str], ...] = _COMPETITIVE_MAPS
 
 _PLAYBACK_SPEEDS: tuple[float, ...] = (0.25, 0.5, 1.0, 2.0, 4.0)
 
@@ -903,8 +908,8 @@ class _MapThumbnailCard(QPushButton):
         self.display_name = display_name
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(f"Launch Tactic Board on {display_name} ({map_key})")
-        self.setFixedHeight(112)
-        self.setMinimumWidth(145)
+        self.setFixedHeight(86)
+        self.setMinimumWidth(130)
         self._thumb = _load_map_banner_pixmap(map_key, 320, 180, add_scrim=False)
         self._hovered = False
         self.clicked.connect(lambda: on_click(self.map_key))
@@ -1284,7 +1289,7 @@ class InteractiveTacticBoardWidget(QWidget):
         # 1. Top Compact Command & Drawing Property Bar
         top_bar = QFrame(self)
         top_bar.setObjectName("TopBar")
-        top_bar.setFixedHeight(48)
+        top_bar.setFixedHeight(52)
         tb = QHBoxLayout(top_bar)
         tb.setContentsMargins(10, 6, 10, 6)
         tb.setSpacing(6)
@@ -1336,9 +1341,9 @@ class InteractiveTacticBoardWidget(QWidget):
 
         self.btn_tb_callouts = QToolButton()
         self.btn_tb_callouts.setCheckable(True)
-        self.btn_tb_callouts.setFixedSize(32, 30)
-        self.btn_tb_callouts.setIcon(make_toggle_icon("callouts", size=17))
-        self.btn_tb_callouts.setIconSize(QSize(17, 17))
+        self.btn_tb_callouts.setFixedSize(38, 36)
+        self.btn_tb_callouts.setIcon(make_toggle_icon("callouts", size=22))
+        self.btn_tb_callouts.setIconSize(QSize(22, 22))
         self.btn_tb_callouts.setToolTip("Toggle Map Callouts (M)")
         self.btn_tb_callouts.clicked.connect(self.toggle_callouts_overlay)
         tb.addWidget(self.btn_tb_callouts)
@@ -1381,11 +1386,11 @@ class InteractiveTacticBoardWidget(QWidget):
         bl.setSpacing(0)
 
         dock = QFrame(body)
-        dock.setFixedWidth(56)
+        dock.setFixedWidth(62)
         dock.setStyleSheet("QFrame { background-color: #12151C; border-right: 1px solid #242A36; }")
         dl = QVBoxLayout(dock)
-        dl.setContentsMargins(7, 10, 7, 10)
-        dl.setSpacing(5)
+        dl.setContentsMargins(8, 8, 8, 8)
+        dl.setSpacing(4)
 
         self.tool_buttons: dict[str, QToolButton] = {}
         tool_defs = (
@@ -1414,11 +1419,11 @@ class InteractiveTacticBoardWidget(QWidget):
                 continue
             btn = QToolButton(dock)
             btn.setCheckable(True)
-            btn.setFixedSize(40, 36)
+            btn.setFixedSize(44, 42)
             btn.setToolTip(str(tooltip))
             col_override = "#D49B38" if t_key == "ADD_T" else ("#5390D9" if t_key == "ADD_CT" else ("#D94B4B" if t_key == "C4" else "#DCE2EC"))
-            btn.setIcon(make_toggle_icon(str(icon_name), normal_color=col_override, active_color="#4C8BF5", size=18))
-            btn.setIconSize(QSize(18, 18))
+            btn.setIcon(make_toggle_icon(str(icon_name), normal_color=col_override, active_color="#4C8BF5", size=24))
+            btn.setIconSize(QSize(24, 24))
             btn.clicked.connect(lambda _c=False, k=t_key: self.set_active_tool(k))
             self.tool_buttons[t_key] = btn
             dl.addWidget(btn)
@@ -1451,9 +1456,9 @@ class InteractiveTacticBoardWidget(QWidget):
     @staticmethod
     def _make_icon_btn(icon_name: str, tooltip: str, slot: Callable[[], Any]) -> QToolButton:
         btn = QToolButton()
-        btn.setIcon(make_vector_icon(icon_name, size=17))
-        btn.setIconSize(QSize(17, 17))
-        btn.setFixedSize(32, 30)
+        btn.setIcon(make_vector_icon(icon_name, size=22))
+        btn.setIconSize(QSize(22, 22))
+        btn.setFixedSize(38, 36)
         btn.setToolTip(tooltip)
         btn.clicked.connect(slot)
         return btn
@@ -2643,11 +2648,12 @@ class CounterStratWindow(QMainWindow):
         outer.addWidget(map_lbl)
 
         map_grid = QGridLayout()
-        map_grid.setSpacing(10)
+        map_grid.setSpacing(8)
+        cols = 7
         for idx, (m_key, m_disp) in enumerate(_MENU_FEATURED_MAPS):
             card = _MapThumbnailCard(m_key, m_disp, self.open_tactic_board, screen)
-            map_grid.addWidget(card, 0, idx)
-            map_grid.setColumnStretch(idx, 1)
+            map_grid.addWidget(card, idx // cols, idx % cols)
+            map_grid.setColumnStretch(idx % cols, 1)
         outer.addLayout(map_grid)
 
         # Bottom Split: Recent Matches (with map radar thumbnail icons) & Compact Trie Quick Search
@@ -2715,7 +2721,7 @@ class CounterStratWindow(QMainWindow):
         # Clean Minimal Icon Top Bar
         top_bar = QFrame(screen)
         top_bar.setObjectName("TopBar")
-        top_bar.setFixedHeight(46)
+        top_bar.setFixedHeight(52)
         tl = QHBoxLayout(top_bar)
         tl.setContentsMargins(10, 6, 10, 6)
         tl.setSpacing(6)
@@ -2798,9 +2804,9 @@ class CounterStratWindow(QMainWindow):
     def _make_replay_tool_btn(icon_name: str, tooltip: str, checkable: bool, slot: Callable[[], Any]) -> QToolButton:
         btn = QToolButton()
         btn.setCheckable(checkable)
-        btn.setFixedSize(34, 30)
-        btn.setIcon(make_toggle_icon(icon_name, size=17) if checkable else make_vector_icon(icon_name, size=17))
-        btn.setIconSize(QSize(17, 17))
+        btn.setFixedSize(38, 38)
+        btn.setIcon(make_toggle_icon(icon_name, size=22) if checkable else make_vector_icon(icon_name, size=22))
+        btn.setIconSize(QSize(22, 22))
         btn.setToolTip(tooltip)
         btn.clicked.connect(slot)
         return btn
@@ -3064,8 +3070,14 @@ class CounterStratWindow(QMainWindow):
         row1.setSpacing(6)
 
         self.btn_step_back = self._make_replay_tool_btn("step_back", "Step Back 1 Frame (Left)", False, lambda: self.step_frame(-1))
+        self.btn_step_back.setFixedSize(36, 36)
+        self.btn_step_back.setIconSize(QSize(20, 20))
         self.btn_play_pause = self._make_replay_tool_btn("play", "Play / Pause (Space)", False, self.toggle_playback)
+        self.btn_play_pause.setFixedSize(40, 40)
+        self.btn_play_pause.setIconSize(QSize(22, 22))
         self.btn_step_fwd = self._make_replay_tool_btn("step_forward", "Step Forward 1 Frame (Right)", False, lambda: self.step_frame(1))
+        self.btn_step_fwd.setFixedSize(36, 36)
+        self.btn_step_fwd.setIconSize(QSize(20, 20))
         row1.addWidget(self.btn_step_back)
         row1.addWidget(self.btn_play_pause)
         row1.addWidget(self.btn_step_fwd)
@@ -3473,9 +3485,9 @@ class CounterStratWindow(QMainWindow):
             rl.addLayout(text_box, stretch=1)
 
             btn_del = QToolButton(row_w)
-            btn_del.setFixedSize(28, 28)
-            btn_del.setIcon(make_vector_icon("trash", color="#949EAE", size=15))
-            btn_del.setIconSize(QSize(15, 15))
+            btn_del.setFixedSize(30, 30)
+            btn_del.setIcon(make_vector_icon("trash", color="#949EAE", size=16))
+            btn_del.setIconSize(QSize(16, 16))
             btn_del.setToolTip("Remove from Recent Matches")
             btn_del.setStyleSheet(
                 "QToolButton { background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 0px; }"

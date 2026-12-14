@@ -1015,24 +1015,46 @@ class PlayerLayer(BaseRenderLayer):
             painter.drawPath(arrow)
 
         # 9. HLTV-Style Real Name + Active Weapon Label Below Token
+        # Compact player name + official CS2 white weapon icon pill below token
         name = str(player.get("name", "Player"))
         if len(name) > 13:
             name = name[:12] + "."
         weapon = str(player.get("active_weapon", "")).strip()
-        if weapon.lower().startswith("weapon_"):
-            weapon = weapon[7:]
-        label_text = f"{name} [{weapon}]" if weapon and camera.zoom >= 1.1 else f"{name} {hp}"
+        label_text = f"{name} {hp}"
         font = make_mono_font(8, QFont.Weight.Bold)
         painter.setFont(font)
         metrics = QFontMetrics(font)
         tw = float(metrics.horizontalAdvance(label_text))
         th = float(metrics.height())
-        lbl_rect = QRectF(sx - tw * 0.5 - 5.0, sy + radius + 5.0, tw + 10.0, th + 3.0)
+
+        wp_pm = None
+        wp_w = 0.0
+        wp_h = 0.0
+        if weapon:
+            try:
+                from ui.weapon_icons import get_weapon_silhouette_pixmap
+                wp_pm = get_weapon_silhouette_pixmap(weapon, height=13, color_hex="#E2E8F0")
+                if not wp_pm.isNull():
+                    dpr = wp_pm.devicePixelRatio() or 1.0
+                    wp_w = float(wp_pm.width()) / dpr
+                    wp_h = float(wp_pm.height()) / dpr
+            except Exception:
+                wp_pm = None
+
+        gap = 5.0 if wp_pm is not None else 0.0
+        total_w = tw + gap + wp_w + 10.0
+        pill_h = max(th + 3.0, wp_h + 4.0)
+        lbl_rect = QRectF(sx - total_w * 0.5, sy + radius + 5.0, total_w, pill_h)
         painter.setPen(QPen(QColor(team_col.red(), team_col.green(), team_col.blue(), 110), 0.8))
-        painter.setBrush(QColor(13, 17, 23, 215))
+        painter.setBrush(QColor(13, 17, 23, 222))
         painter.drawRoundedRect(lbl_rect, 3.5, 3.5)
         painter.setPen(QColor("#F0F6FC"))
-        painter.drawText(lbl_rect, Qt.AlignmentFlag.AlignCenter, label_text)
+        text_rect = QRectF(lbl_rect.left() + 5.0, lbl_rect.top(), tw, pill_h)
+        painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label_text)
+        if wp_pm is not None:
+            wx_draw = lbl_rect.left() + 5.0 + tw + gap
+            wy_draw = lbl_rect.top() + (pill_h - wp_h) * 0.5
+            painter.drawPixmap(QPointF(wx_draw, wy_draw), wp_pm)
 
         painter.restore()
 

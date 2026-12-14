@@ -2709,15 +2709,9 @@ _HLTV_EVENTS: tuple[str, ...] = (
 
 
 def _normalize_map_name(raw_name: str) -> str:
-    """Normalize CS2 demo header map_name (strip paths and scrimmage/se suffixes)."""
-    cleaned = str(raw_name or "").strip().replace("\\", "/")
-    if "/" in cleaned:
-        cleaned = cleaned.rsplit("/", 1)[-1]
-    cleaned = cleaned.lower()
-    for suffix in (".bsp", "_scrimmage", "_vanity", "_se"):
-        if cleaned.endswith(suffix):
-            cleaned = cleaned[: -len(suffix)]
-    return cleaned or "de_mirage"
+    """Normalize CS2 demo header map_name (workshop paths, .bsp, classic/FACEIT aliases)."""
+    from core.paths import normalize_map_name
+    return normalize_map_name(raw_name)
 
 
 def _is_firearm_weapon(weapon_name: str) -> bool:

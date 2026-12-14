@@ -69,3 +69,39 @@ def get_user_data_dir() -> Path:
                 break
 
     return user_dir
+
+
+_MAP_PREFIX_ALIASES: tuple[tuple[str, str], ...] = (
+    ("de_mirage", "de_mirage"),
+    ("de_inferno", "de_inferno"),
+    ("de_dust2", "de_dust2"),
+    ("de_nuke", "de_nuke"),
+    ("de_vertigo", "de_vertigo"),
+    ("de_ancient", "de_ancient"),
+    ("de_anubis", "de_anubis"),
+    ("de_overpass", "de_overpass"),
+    ("de_train", "de_train"),
+    ("de_cache", "de_cache"),
+    ("de_cbble", "de_cbble"),
+    ("de_cobblestone", "de_cbble"),
+    ("de_tuscan", "de_tuscan"),
+    ("de_office", "de_office"),
+    ("cs_office", "de_office"),
+    ("de_italy", "de_italy"),
+    ("cs_italy", "de_italy"),
+)
+
+
+def normalize_map_name(raw_name: str) -> str:
+    """Normalize workshop/path/suffix variants (e.g. workshop/3437809122/de_cache -> de_cache)."""
+    cleaned = str(raw_name or "").strip().replace("\\", "/")
+    if "/" in cleaned:
+        cleaned = cleaned.rsplit("/", 1)[-1]
+    cleaned = cleaned.lower()
+    for suffix in (".bsp", "_scrimmage", "_vanity", "_se", "_cs2", "_classic", "_s2", "_remake", "_new"):
+        if cleaned.endswith(suffix):
+            cleaned = cleaned[: -len(suffix)]
+    for prefix, canonical in _MAP_PREFIX_ALIASES:
+        if cleaned == prefix or cleaned.startswith(prefix + "_"):
+            return canonical
+    return cleaned or "de_mirage"

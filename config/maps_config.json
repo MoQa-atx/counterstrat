@@ -93,9 +93,64 @@
     "pos_y": 2078.0,
     "scale": 4.082077,
     "radar_size": 1024,
-    "has_z_split": true,
-    "z_split_threshold": -200.0,
+    "has_z_split": false,
+    "z_split_threshold": null,
     "radar_image": "assets/maps/de_train_radar.png",
-    "lower_radar_image": "assets/maps/de_train_lower_radar.png"
+    "lower_radar_image": null
+  },
+  "de_cache": {
+    "display_name": "Cache",
+    "pos_x": -2000.0,
+    "pos_y": 3250.0,
+    "scale": 5.5,
+    "radar_size": 1024,
+    "has_z_split": false,
+    "z_split_threshold": null,
+    "radar_image": "assets/maps/de_cache_radar.png",
+    "lower_radar_image": null
+  },
+  "de_cbble": {
+    "display_name": "Cobblestone",
+    "pos_x": -3840.0,
+    "pos_y": 3072.0,
+    "scale": 6.0,
+    "radar_size": 1024,
+    "has_z_split": false,
+    "z_split_threshold": null,
+    "radar_image": "assets/maps/de_cbble_radar.png",
+    "lower_radar_image": null
+  },
+  "de_tuscan": {
+    "display_name": "Tuscan",
+    "pos_x": -2432.0,
+    "pos_y": 2368.0,
+    "scale": 4.5,
+    "radar_size": 1024,
+    "has_z_split": false,
+    "z_split_threshold": null,
+    "radar_image": "assets/maps/de_tuscan_radar.png",
+    "lower_radar_image": null
+  },
+  "de_office": {
+    "display_name": "Office",
+    "pos_x": -1838.0,
+    "pos_y": 1858.0,
+    "scale": 4.1,
+    "radar_size": 1024,
+    "has_z_split": false,
+    "z_split_threshold": null,
+    "radar_image": "assets/maps/de_office_radar.png",
+    "lower_radar_image": null
+  },
+  "de_italy": {
+    "display_name": "Italy",
+    "pos_x": -2647.0,
+    "pos_y": 2592.0,
+    "scale": 4.6,
+    "radar_size": 1024,
+    "has_z_split": false,
+    "z_split_threshold": null,
+    "radar_image": "assets/maps/de_italy_radar.png",
+    "lower_radar_image": null
   }
 }

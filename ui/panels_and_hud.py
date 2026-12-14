@@ -2769,7 +2769,7 @@ class KillfeedWidget(QFrame):
             self._rebuild_rows([])
             return []
 
-        window_ticks = int(round(self.WINDOW_SEC * max(1.0, float(tick_rate))))
+        window_ticks = int(round(6.0 * max(1.0, float(tick_rate))))
         min_tick = int(current_tick) - window_ticks
         max_tick = int(current_tick)
 
@@ -2785,12 +2785,16 @@ class KillfeedWidget(QFrame):
 
         matched: list[dict[str, Any]] = []
         idx = end_idx
+        cur_r = int(current_round)
         while idx >= 0 and self._kill_ticks[idx] >= min_tick:
             rec = all_kills[idx]
-            if isinstance(rec, dict) and _as_int(rec.get("round_num"), -1) == int(current_round):
-                matched.append(rec)
-                if len(matched) >= self._max_rows:
-                    break
+            if isinstance(rec, dict):
+                rec_r = _as_int(rec.get("round_num"), -1)
+                # Keep same-round kills and post-round transition exit frags within the 6s tick window
+                if cur_r <= 0 or rec_r <= 0 or rec_r == cur_r or abs(rec_r - cur_r) <= 1:
+                    matched.append(rec)
+                    if len(matched) >= self._max_rows:
+                        break
             idx -= 1
 
         # Reverse so chronological order runs top-to-bottom (oldest at top, newest at bottom)
@@ -2809,6 +2813,11 @@ class KillfeedWidget(QFrame):
         if sig != self._rendered_signature:
             self._rendered_signature = sig
             self._rebuild_rows(matched)
+        elif matched and not self.isVisible():
+            self.adjustSize()
+            self.reposition_top_right()
+            self.show()
+            self.raise_()
         return list(matched)
 
     def _on_demo_loaded(self, payload: dict[str, Any]) -> None:
