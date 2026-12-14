@@ -3151,7 +3151,7 @@ class CounterStratWindow(QMainWindow):
         self.killfeed_widget: Any = None
         if killfeed_cls is not None:
             with contextlib.suppress(Exception):
-                self.killfeed_widget = killfeed_cls(parent=self.map_canvas, max_rows=8, auto_expire_sec=6.0)
+                self.killfeed_widget = killfeed_cls(parent=self.map_canvas, max_rows=10, auto_expire_sec=5.5)
                 self.map_canvas.installEventFilter(self)
 
         # Subtle freeze-time economy summary pill (bottom-center of MapCanvas during freeze time)

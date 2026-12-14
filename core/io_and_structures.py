@@ -3374,7 +3374,7 @@ def _parse_demo_file(
 
     for row in death_rows:
         t_val = _safe_int(row.get("tick"), -1)
-        if t_val < min_match_tick:
+        if t_val < 0:
             continue
         x2 = _safe_float(_first_present(row, ("user_X", "X"), math.nan), math.nan)
         y2 = _safe_float(_first_present(row, ("user_Y", "Y"), math.nan), math.nan)
@@ -3947,7 +3947,7 @@ def _parse_demo_file(
     payload_kills: list[dict[str, Any]] = []
     for row in death_rows:
         t_val = _safe_int(row.get("tick"), -1)
-        if t_val < min_match_tick:
+        if t_val < 0:
             continue
         near_idx = _binary_search_nearest_tick(sorted_ticks, t_val)
         near_frame = frames[near_idx] if 0 <= near_idx < len(frames) else frames[0]

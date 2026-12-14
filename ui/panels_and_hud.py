@@ -2690,55 +2690,70 @@ class TabScoreboardModal(QDialog):
 # ---------------------------------------------------------------------------
 
 
-class KillfeedWidget(QFrame):
-    """Deterministic tick-synchronized CS2 killfeed overlay (scrub & jump safe)."""
+class KillfeedWidget(QWidget):
+    """True CS2-accurate direct-QPainter killfeed overlay (zero widget churn, zero clipping)."""
 
     WINDOW_SEC: float = 5.5
+    FADE_SEC: float = 0.5
+    ROW_HEIGHT: int = 28
+    ROW_GAP: int = 5
+    ROW_PAD_X: int = 10
+    ITEM_GAP: int = 6
 
     def __init__(
         self,
         parent: QWidget | None = None,
-        max_rows: int = KILLFEED_MAX_ROWS,
-        auto_expire_sec: float = KILLFEED_EXPIRE_SEC,
+        max_rows: int = 10,
+        auto_expire_sec: float = 5.5,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("KillfeedWidget")
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.setStyleSheet("QFrame#KillfeedWidget { background: transparent; border: none; }")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self._bus = EventBus.instance()
         self._max_rows = max(1, int(max_rows))
         self._window_sec = max(1.0, float(auto_expire_sec) if auto_expire_sec > 0.0 else self.WINDOW_SEC)
         self._all_kills: list[dict[str, Any]] = []
         self._kill_ticks: list[int] = []
+        self._round_start_ticks: list[int] = []
         self._kills_cache_id: int = -1
         self._kills_cache_len: int = -1
         self._tick_rate: float = 64.0
-        self._active_entries: list[dict[str, Any]] = []
-        self._rendered_signature: tuple[tuple[int, str, str, str], ...] = ()
-        self._build_ui()
+        self._current_tick: int = 0
+        self._pinned_player_id: str = ""
+        self._active_kills: list[dict[str, Any]] = []
+        self._active_entries: list[dict[str, Any]] = self._active_kills
+        self._row_layouts: list[dict[str, Any]] = []
+        self._rendered_signature: tuple[Any, ...] = ()
+        self._font_bold = _mono(9, True)
+        self._font_sub = _mono(8, False)
+        self.hide()
         _connect(self._bus.sig_demo_loaded, self, KillfeedWidget._on_demo_loaded)
         _connect(self._bus.sig_tick_changed, self, KillfeedWidget._on_tick_changed)
+        _connect(self._bus.sig_player_pinned, self, KillfeedWidget._on_player_pinned)
+        _connect(self._bus.sig_player_unpinned, self, KillfeedWidget._on_player_unpinned)
 
-    def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        self._rows = QVBoxLayout()
-        self._rows.setContentsMargins(0, 0, 0, 0)
-        self._rows.setSpacing(4)
-        self._rows.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
-        layout.addLayout(self._rows)
-        self.hide()
+    def _on_player_pinned(self, player: dict[str, Any]) -> None:
+        if isinstance(player, dict):
+            self._pinned_player_id = _as_text(player.get("steam_id"), "")
+            self.update()
+
+    def _on_player_unpinned(self) -> None:
+        self._pinned_player_id = ""
+        self.update()
 
     def clear(self) -> None:
         """Clear killfeed entries and cached demo kills."""
         self._all_kills = []
         self._kill_ticks = []
+        self._round_start_ticks = []
         self._kills_cache_id = -1
         self._kills_cache_len = -1
-        self._active_entries = []
+        self._active_kills = []
+        self._active_entries = self._active_kills
+        self._row_layouts = []
         self._rendered_signature = ()
-        self._rebuild_rows([])
+        self.hide()
 
     def _sync_kill_ticks_index(self, all_kills: list[dict[str, Any]]) -> None:
         if id(all_kills) == self._kills_cache_id and len(all_kills) == self._kills_cache_len:
@@ -2755,43 +2770,44 @@ class KillfeedWidget(QFrame):
         tick_rate: float = 64.0,
         round_start_ticks: list[int] | None = None,
     ) -> list[dict[str, Any]]:
-        """Deterministically compute and render active kills for (current_tick, current_round).
-
-        Handles simultaneous same-tick kills (collaterals, HE/C4 multi-kills) by advancing
-        to the true rightmost upper bound <= current_tick and filtering cleanly by
-        active_round_start_tick so post-round exit frags are preserved while new rounds clear instantly.
-        """
+        """Deterministically compute active kills for (current_tick, current_round) and paint."""
+        self._current_tick = int(current_tick)
+        self._tick_rate = max(1.0, float(tick_rate))
         if not all_kills:
-            if self._active_entries:
-                self._active_entries = []
+            if self._active_kills:
+                self._active_kills = []
+                self._active_entries = self._active_kills
+                self._row_layouts = []
                 self._rendered_signature = ()
-                self._rebuild_rows([])
+                self.hide()
             return []
 
         self._sync_kill_ticks_index(all_kills)
         if not self._kill_ticks:
-            self._active_entries = []
+            self._active_kills = []
+            self._active_entries = self._active_kills
+            self._row_layouts = []
             self._rendered_signature = ()
-            self._rebuild_rows([])
+            self.hide()
             return []
 
-        window_ticks = int(round(6.0 * max(1.0, float(tick_rate))))
+        window_ticks = int(round(self._window_sec * self._tick_rate))
         max_tick = int(current_tick)
         min_tick = max_tick - window_ticks
 
-        # Determine active round start tick (latest round_start_tick <= current_tick)
+        r_starts = round_start_ticks if isinstance(round_start_ticks, list) else self._round_start_ticks
         active_round_start = 0
-        has_round_starts = isinstance(round_start_ticks, list) and len(round_start_ticks) > 0
+        has_round_starts = isinstance(r_starts, list) and len(r_starts) > 0
         if has_round_starts:
-            r_idx = _binary_search_index(round_start_ticks, max_tick)
-            while r_idx + 1 < len(round_start_ticks) and int(round_start_ticks[r_idx + 1]) <= max_tick:
+            r_idx = _binary_search_index(r_starts, max_tick)
+            while r_idx + 1 < len(r_starts) and int(r_starts[r_idx + 1]) <= max_tick:
                 r_idx += 1
-            while r_idx >= 0 and int(round_start_ticks[r_idx]) > max_tick:
+            while r_idx >= 0 and int(r_starts[r_idx]) > max_tick:
                 r_idx -= 1
             if r_idx >= 0:
-                active_round_start = int(round_start_ticks[r_idx])
+                active_round_start = int(r_starts[r_idx])
 
-        # Binary search + advance rightward to true rightmost upper bound for duplicate ticks
+        # Binary search + advance rightward to true rightmost upper bound <= max_tick
         pivot = _binary_search_index(self._kill_ticks, max_tick)
         end_idx = pivot
         total_k = len(all_kills)
@@ -2813,13 +2829,15 @@ class KillfeedWidget(QFrame):
                     rec_r = _as_int(rec.get("round_num"), -1)
                     if cur_r <= 0 or rec_r <= 0 or rec_r == cur_r or abs(rec_r - cur_r) <= 1:
                         matched.append(rec)
-                if len(matched) >= self._max_rows:
-                    break
             idx -= 1
 
-        # Reverse so chronological order runs top-to-bottom (oldest at top, newest at bottom)
+        # Chronological order: oldest active at top, newest active at bottom (cap at last max_rows)
         matched.reverse()
-        self._active_entries = matched
+        if len(matched) > self._max_rows:
+            matched = matched[-self._max_rows :]
+
+        self._active_kills = matched
+        self._active_entries = self._active_kills
 
         sig = tuple(
             (
@@ -2834,14 +2852,13 @@ class KillfeedWidget(QFrame):
         )
         if sig != self._rendered_signature:
             self._rendered_signature = sig
-            self._rebuild_rows(matched)
-        elif matched and not self.isVisible():
-            self._layout.invalidate()
-            self._layout.activate()
-            self.adjustSize()
-            self.reposition_top_right()
-            self.show()
-            self.raise_()
+            self._recompute_geometry()
+        elif matched:
+            if not self.isVisible():
+                self.reposition_top_right()
+                self.show()
+                self.raise_()
+            self.update()
         return list(matched)
 
     def _on_demo_loaded(self, payload: dict[str, Any]) -> None:
@@ -2852,6 +2869,9 @@ class KillfeedWidget(QFrame):
         if isinstance(kills, list):
             self._all_kills = [dict(k) for k in kills if isinstance(k, dict)]
             self._sync_kill_ticks_index(self._all_kills)
+        r_starts = payload.get("round_start_ticks", [])
+        if isinstance(r_starts, list):
+            self._round_start_ticks = [int(t) for t in r_starts]
         self._tick_rate = max(1.0, _as_float(payload.get("tickrate"), 64.0))
 
     def _on_tick_changed(self, frame: dict[str, Any]) -> None:
@@ -2860,57 +2880,22 @@ class KillfeedWidget(QFrame):
         tick = _as_int(frame.get("tick"), 0)
         round_num = _as_int(frame.get("round_num"), 1)
         if self._all_kills:
-            self.update_for_tick(tick, round_num, self._all_kills, self._tick_rate)
-            return
-
-        # Standalone fallback when no MatchPayloadDict["kills"] was supplied
-        events = frame.get("combat_events", [])
-        if not isinstance(events, list):
-            return
-        names = _names_by_id(frame)
-        sides = _sides_by_id(frame)
-        fallback_kills: list[dict[str, Any]] = []
-        for ev in events:
-            if not isinstance(ev, dict) or _as_text(ev.get("type")) != "player_death":
-                continue
-            a_id = _as_text(ev.get("attacker_id"), "")
-            v_id = _as_text(ev.get("victim_id"), "")
-            fallback_kills.append(
-                {
-                    "tick": tick,
-                    "round_num": round_num,
-                    "attacker_name": _as_text(ev.get("attacker_name")) or names.get(a_id, a_id or "World"),
-                    "attacker_side": sides.get(a_id, "T"),
-                    "assister_name": _as_text(ev.get("assister_name"), ""),
-                    "assisted_flash": bool(ev.get("assisted_flash", False)),
-                    "victim_name": _as_text(ev.get("victim_name")) or names.get(v_id, v_id or "Unknown"),
-                    "victim_side": sides.get(v_id, "CT"),
-                    "weapon": _as_text(ev.get("weapon"), "WEAPON").upper(),
-                    "headshot": bool(ev.get("headshot", False)),
-                    "penetrated": bool(ev.get("penetrated", False)),
-                    "thru_smoke": bool(ev.get("thru_smoke", False)),
-                    "noscope": bool(ev.get("noscope", False)),
-                    "attacker_blind": bool(ev.get("attacker_blind", False)),
-                }
+            self.update_for_tick(
+                tick,
+                round_num,
+                self._all_kills,
+                self._tick_rate,
+                round_start_ticks=self._round_start_ticks,
             )
-        if fallback_kills:
-            self.update_for_tick(tick, round_num, fallback_kills, self._tick_rate)
-        elif self._active_entries:
-            self._active_entries = []
-            self._rendered_signature = ()
-            self._rebuild_rows([])
 
-    def _rebuild_rows(self, entries: list[dict[str, Any]]) -> None:
-        while self._rows.count() > 0:
-            item = self._rows.takeAt(0)
-            widget = item.widget() if item is not None else None
-            if widget is not None:
-                widget.setParent(None)
-                widget.deleteLater()
-
-        if not entries:
+    def _recompute_geometry(self) -> None:
+        """Measure all active kill rows and resize the overlay cleanly with zero clipping."""
+        if not self._active_kills:
+            self._row_layouts = []
             self.hide()
             return
+
+        from PySide6.QtGui import QFontMetrics
 
         try:
             from ui.weapon_icons import get_modifier_icon_pixmap, get_weapon_silhouette_pixmap
@@ -2918,83 +2903,153 @@ class KillfeedWidget(QFrame):
             get_modifier_icon_pixmap = None
             get_weapon_silhouette_pixmap = None
 
-        for entry in entries:
+        fm_bold = QFontMetrics(self._font_bold)
+        fm_sub = QFontMetrics(self._font_sub)
+
+        layouts: list[dict[str, Any]] = []
+        max_w = 120
+
+        for entry in self._active_kills:
             a_side = _as_text(entry.get("attacker_side"), "").upper()
             v_side = _as_text(entry.get("victim_side"), "").upper()
             a_col = COLOR_T_SIDE if a_side == "T" else (COLOR_CT_SIDE if a_side == "CT" else COLOR_TEXT)
             v_col = COLOR_T_SIDE if v_side == "T" else (COLOR_CT_SIDE if v_side == "CT" else COLOR_TEXT)
-            stripe = a_col if a_side in ("T", "CT") else "#364054"
-
-            pill = QFrame()
-            pill.setStyleSheet(
-                "QFrame { background-color: rgba(15, 18, 25, 222); "
-                f"border: 1px solid #2A3140; border-right: 3px solid {stripe}; border-radius: 5px; }}"
-            )
-            rl = QHBoxLayout(pill)
-            rl.setContentsMargins(9, 4, 9, 4)
-            rl.setSpacing(6)
 
             attacker_name = _as_text(entry.get("attacker_name"), "World")
-            rl.addWidget(_make_label(attacker_name, a_col, 9, True))
-
             assister_name = _as_text(entry.get("assister_name"), "")
-            if assister_name:
-                rl.addWidget(_make_label("+", COLOR_MUTED, 8, True))
-                if bool(entry.get("assisted_flash", False)) and get_modifier_icon_pixmap is not None:
-                    fl_lbl = QLabel()
-                    fl_lbl.setPixmap(get_modifier_icon_pixmap("assisted_flash", size=14, color_hex="#EDF0F5"))
-                    fl_lbl.setStyleSheet("background: transparent; border: none;")
-                    rl.addWidget(fl_lbl)
-                rl.addWidget(_make_label(assister_name, a_col, 8, False))
-
+            victim_name = _as_text(entry.get("victim_name"), "Unknown")
             weapon_raw = _as_text(entry.get("weapon"), "WEAPON")
+
+            parts: list[tuple[str, Any, int, int, str]] = []
+            parts.append(("text_bold", attacker_name, fm_bold.horizontalAdvance(attacker_name), self.ROW_HEIGHT, a_col))
+
+            if assister_name:
+                parts.append(("text_sub", "+", fm_sub.horizontalAdvance("+"), self.ROW_HEIGHT, COLOR_MUTED))
+                if bool(entry.get("assisted_flash", False)) and get_modifier_icon_pixmap is not None:
+                    fl_pm = get_modifier_icon_pixmap("assisted_flash", size=14, color_hex="#EDF0F5")
+                    dpr = fl_pm.devicePixelRatio() or 1.0
+                    parts.append(("pixmap", fl_pm, int(round(fl_pm.width() / dpr)), int(round(fl_pm.height() / dpr)), ""))
+                parts.append(("text_sub", assister_name, fm_sub.horizontalAdvance(assister_name), self.ROW_HEIGHT, a_col))
+
             if get_weapon_silhouette_pixmap is not None:
-                wpn_icon = QLabel()
-                wpn_icon.setPixmap(get_weapon_silhouette_pixmap(weapon_raw, height=16, color_hex="#EDF0F5"))
-                wpn_icon.setToolTip(weapon_raw.upper())
-                wpn_icon.setStyleSheet("background: transparent; border: none;")
-                rl.addWidget(wpn_icon)
+                wp_pm = get_weapon_silhouette_pixmap(weapon_raw, height=16, color_hex="#EDF0F5")
+                dpr = wp_pm.devicePixelRatio() or 1.0
+                parts.append(("pixmap", wp_pm, int(round(wp_pm.width() / dpr)), int(round(wp_pm.height() / dpr)), ""))
             else:
-                wpn_lbl = _make_label(weapon_raw.upper(), "#C7D0DF", 8, True)
-                wpn_lbl.setStyleSheet("background: transparent; border: none; color: #C7D0DF;")
-                rl.addWidget(wpn_lbl)
+                parts.append(("text_sub", weapon_raw.upper(), fm_sub.horizontalAdvance(weapon_raw.upper()), self.ROW_HEIGHT, "#C7D0DF"))
 
             if get_modifier_icon_pixmap is not None:
-                for flag_key, tip_txt, m_col in (
-                    ("attacker_blind", "Attacker Blind", "#EDF0F5"),
-                    ("noscope", "No-Scope", "#EDF0F5"),
-                    ("thru_smoke", "Through Smoke", "#EDF0F5"),
-                    ("penetrated", "Wallbang", "#EDF0F5"),
-                    ("headshot", "Headshot", "#EDF0F5"),
-                ):
+                for flag_key in ("attacker_blind", "noscope", "thru_smoke", "penetrated", "headshot"):
                     if bool(entry.get(flag_key, False)):
-                        m_lbl = QLabel()
-                        m_lbl.setPixmap(get_modifier_icon_pixmap(flag_key, size=14, color_hex=m_col))
-                        m_lbl.setToolTip(tip_txt)
-                        m_lbl.setStyleSheet("background: transparent; border: none;")
-                        rl.addWidget(m_lbl)
+                        m_pm = get_modifier_icon_pixmap(flag_key, size=15, color_hex="#EDF0F5")
+                        dpr = m_pm.devicePixelRatio() or 1.0
+                        parts.append(("pixmap", m_pm, int(round(m_pm.width() / dpr)), int(round(m_pm.height() / dpr)), ""))
 
-            victim_name = _as_text(entry.get("victim_name"), "Unknown")
-            rl.addWidget(_make_label(victim_name, v_col, 9, True))
+            parts.append(("text_bold", victim_name, fm_bold.horizontalAdvance(victim_name), self.ROW_HEIGHT, v_col))
 
-            self._rows.addWidget(pill, 0, Qt.AlignmentFlag.AlignRight)
+            row_w = self.ROW_PAD_X * 2 + sum(p[2] for p in parts) + self.ITEM_GAP * max(0, len(parts) - 1)
+            if row_w > max_w:
+                max_w = row_w
 
-        self.adjustSize()
+            is_pinned_involved = bool(
+                self._pinned_player_id
+                and (
+                    _as_text(entry.get("attacker_id"), "") == self._pinned_player_id
+                    or _as_text(entry.get("victim_id"), "") == self._pinned_player_id
+                )
+            )
+            layouts.append(
+                {
+                    "entry": entry,
+                    "parts": parts,
+                    "width": row_w,
+                    "tick": _as_int(entry.get("tick"), 0),
+                    "pinned": is_pinned_involved,
+                }
+            )
+
+        self._row_layouts = layouts
+        num_rows = len(layouts)
+        total_w = max_w + 8
+        total_h = num_rows * self.ROW_HEIGHT + max(0, num_rows - 1) * self.ROW_GAP + 8
+        self.setFixedSize(total_w, total_h)
         self.reposition_top_right()
         self.show()
         self.raise_()
+        self.update()
+
+    def paintEvent(self, _event: Any) -> None:
+        """Render all active CS2 killfeed pills right-aligned with smooth 0.5s fade-out."""
+        if not self._row_layouts:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        y = 4
+        right_edge = self.width() - 4
+        fade_start = max(0.5, self._window_sec - self.FADE_SEC)
+
+        for row in self._row_layouts:
+            age_sec = max(0.0, (self._current_tick - int(row["tick"])) / max(1.0, self._tick_rate))
+            alpha_f = 1.0
+            if age_sec > fade_start:
+                alpha_f = max(0.0, min(1.0, (self._window_sec - age_sec) / max(0.05, self.FADE_SEC)))
+
+            row_w = int(row["width"])
+            x0 = right_edge - row_w
+            rect = QRectF(float(x0), float(y), float(row_w), float(self.ROW_HEIGHT))
+
+            painter.save()
+            painter.setOpacity(alpha_f)
+
+            # CS2 dark translucent pill + optional pinned-player crimson highlight border
+            painter.setBrush(QBrush(QColor(12, 15, 22, 218)))
+            if row["pinned"]:
+                painter.setPen(QPen(QColor(217, 75, 75, 235), 1.8))
+            else:
+                painter.setPen(QPen(QColor(52, 62, 82, 210), 1.0))
+            painter.drawRoundedRect(rect, 4.0, 4.0)
+
+            cx = float(x0 + self.ROW_PAD_X)
+            for kind, payload, pw, ph, col_hex in row["parts"]:
+                if kind == "text_bold":
+                    painter.setFont(self._font_bold)
+                    painter.setPen(QColor(col_hex))
+                    painter.drawText(
+                        QRectF(cx, float(y), float(pw + 2), float(self.ROW_HEIGHT)),
+                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                        str(payload),
+                    )
+                elif kind == "text_sub":
+                    painter.setFont(self._font_sub)
+                    painter.setPen(QColor(col_hex))
+                    painter.drawText(
+                        QRectF(cx, float(y), float(pw + 2), float(self.ROW_HEIGHT)),
+                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                        str(payload),
+                    )
+                elif kind == "pixmap":
+                    py = float(y) + (float(self.ROW_HEIGHT) - float(ph)) * 0.5
+                    painter.drawPixmap(QPointF(cx, py), payload)
+                cx += float(pw + self.ITEM_GAP)
+
+            painter.restore()
+            y += self.ROW_HEIGHT + self.ROW_GAP
+
+        painter.end()
 
     def reposition_top_right(self) -> None:
         parent = self.parentWidget()
         if parent is not None:
-            x = max(12, parent.width() - self.width() - 14)
+            x = max(12, parent.width() - self.width() - 16)
             self.move(x, 14)
 
     def entry_count(self) -> int:
-        return len(self._active_entries)
+        return len(self._active_kills)
 
     def entries(self) -> list[dict[str, Any]]:
-        return [dict(item) for item in self._active_entries]
+        return [dict(item) for item in self._active_kills]
 
 
 KillfeedOverlay = KillfeedWidget
